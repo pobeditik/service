@@ -1879,7 +1879,13 @@ function vPark(){
   grpList(ch).forEach(g=>{
    h+=`<div class="box rows park-g"><div class="row gh"><span class="grow mt" style="margin:0">${esc(g)} · ${ch.filter(u=>(u.grp||"Прочее")===g).length}</span><button class="lnk big" data-act="grprename" data-g="${esc(g)}">Переименовать раздел</button></div>${ch.filter(u=>(u.grp||"Прочее")===g).map(row).join("")}</div>`})});
  if(pq&&!alive().some(hit))h+=`<p class="note">Ничего не найдено по «${esc(PK_Q)}».</p>`;
- if(loose.length)h+=`<div class="sec">Самостоятельное оборудование · ${loose.length}</div><div class="box rows">${loose.map(row).join("")}</div>`;
+ if(loose.length){
+  h+=`<div class="sec">Самостоятельное оборудование · ${loose.length}</div>`;
+  grpList(loose).forEach(g=>{
+   const members=loose.filter(u=>(u.grp||"Прочее")===g);
+   h+=`<div class="box rows park-g"><div class="row gh"><span class="grow mt" style="margin:0">${esc(g)} · ${members.length}</span></div>${members.map(row).join("")}</div>`;
+  });
+ }
  if(off.length)h+=`<div class="sec">Списано · ${off.length}</div>${openPark.off?`<div class="box rows">${off.map(row).join("")}</div>`:`<button class="box row" data-act="parkfold" data-k="off"><span class="grow mt" style="margin:0">Показать ${off.length}</span>${ic("chevron-right")}</button>`}`;
  return h+"</div>";
 }
@@ -1895,11 +1901,15 @@ function vUnitEdit(){
  const e=ED,isNew=!e.id;const aggs=S.units.filter(u=>u.agg&&!u.off&&u.id!==e.id);const recs=e.id?unitDeps(e.id):0;
  const f=(k,t,ph,type)=>`<label class="fl">${t}<input class="f" autocomplete="off" id="e-${k}" ${type?`type="${type}"`:""} value="${esc(e[k])}" placeholder="${esc(ph||"")}"></label>`;
  const live_=e.id?U(e.id):null;
+ const groups=grpList(alive().filter(u=>!u.agg&&u.grp));
+ if(e.grp&&!groups.includes(e.grp))groups.push(e.grp);
  const lastDay=live_?[meterAnchor(e.id,TODAY)?.day,...Object.keys(S.hours[e.id]||{})].filter(d=>d&&d<=TODAY).sort().pop():null;
  const current=lastDay?totalAt(e.id,lastDay):null;
  return `<form class="unit-editor" autocomplete="off" onsubmit="return false"><div class="shead unit-identity"><div class="grow"><span class="mt">${esc(SECTS[SECT].t)} · Парк</span><h2>${isNew?"Новая единица":esc(uname(live_))}</h2>${isNew?"":`<b>${live_.sn?"Зав. № "+esc(live_.sn):"Заводской № не указан"}</b>`}</div><button type="button" class="x" data-act="close" aria-label="Закрыть">${ic("x")}</button></div>
  <div class="sec">Паспорт оборудования</div><div class="grid2">${f("name","Наименование")}${f("type","Тип / марка")}${f("sn","Заводской №")}${f("maker","Изготовитель")}${f("made","Выпуск","ММ.ГГГГ или ГГГГ")}${f("start","Ввод в эксплуатацию","","date")}${f("doc","Документ (паспорт, РЭ)")}${f("note","Примечание")}</div>
- <div class="sec">Место в парке</div><div class="grid2">${f("grp","Группа оборудования")}
+ <div class="sec">Место в парке</div><div class="grid2">
+ <div><label class="fl">Группа оборудования<select class="f" id="e-grp">${opt("","Без группы",e.grp)}${groups.map(g=>opt(g,g,e.grp)).join("")}</select></label>
+ <button type="button" class="lnk" data-act="ugrpnew">+ Новая группа</button></div>
  <label class="fl">Агрегат<select class="f" id="e-parent" ${e.agg?"disabled":""}>${opt("",e.agg?"Сам агрегат":"Самостоятельное оборудование",e.parent)}${aggs.map(a=>opt(a.id,uname(a)+(a.sn?" № "+a.sn:""),e.parent)).join("")}</select></label></div>
  <label class="chk"><input type="checkbox" id="e-agg" ${e.agg?"checked":""}> Это агрегат со своим оборудованием</label>
  ${isNew?"":`<div class="btns"><button type="button" class="btn sec2" data-act="umove" data-u="${e.id}" data-d="-1">Выше в разделе</button><button type="button" class="btn sec2" data-act="umove" data-u="${e.id}" data-d="1">Ниже в разделе</button></div>`}
@@ -2169,6 +2179,9 @@ document.addEventListener("click",async e=>{
   case"logfix":{const e=entryById(b.dataset.e);if(!e)break;if(isReadingEntry(e)){closeSheet(true);go(unitHash(e.u,"readings"),true);openReadingEdit(e);break}closeSheet(true);go(unitHash(e.u,"hist"),true);FX=e.id;setTimeout(()=>openSheet(vFix),50);break}
   case"loghist":closeSheet(true);go(unitHash(u,b.dataset.reading?"readings":"hist"),true);break;
   case"uedit":if(!isGM())break;edFrom(u);openSheet(vUnitEdit,true);break;
+  case"ugrpnew":{if(!ED)break;const name=(prompt("Название новой группы")||"").trim();if(!name)break;
+   edGrab();ED.grp=alive().find(x=>x.grp?.toLocaleLowerCase("ru")===name.toLocaleLowerCase("ru"))?.grp||name;
+   refreshSheet();$("#e-grp").focus({preventScroll:true});break}
   case"addlim":edGrab();ED.limits.push({t:"",v:"",src:""});refreshSheet();break;
   case"dellim":edGrab();ED.limits.splice(+b.dataset.i,1);refreshSheet();break;
   case"addpar":edGrab();ED.params.push(["",""]);refreshSheet();break;
@@ -2240,7 +2253,7 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#sheet").hidden
 addEventListener("popstate",()=>{if(!$("#sheet").hidden){if(askClose())closeSheet();else history.pushState({sh:1},"")}});
 /* Какое право базы нужно действию (schema.sql, permissions): без него кнопка только объясняет. */
 const ACT_NEED={"reading-edit":"work",eodo:"work",eoundo:"work",unfix:"work",alldone:"work",repsave:"work",zipwait:"work",zipgot:"work",repnote:"work",repdone:"work",rep2rep:"work",repcancel:"work",runcancel:"work",fixsave:"work",logfix:"work",pastnew:"work",pastsave:"work",metersave:"work",meterbatch:"work",meterbatchsave:"work",fixnull:"work",failnew:"work",failedit:"work",failsave:"work",repclosesave:"work",done:"work",trig:"work",send:"work",cmtbook:"work",runfinish:"work",repsave:"work",repclose:"work",fix:"work",wellsave:"well",
- usave:"fleet_edit",grprename:"fleet_edit",umove:"fleet_edit",secmove:"fleet_edit",secnew:"fleet_edit",secopen:"fleet_edit",retireok:"fleet_edit",unretire:"fleet_edit",udelok:"fleet_edit",nsave:"fleet_edit",noff:"fleet_edit"};
+ usave:"fleet_edit",ugrpnew:"fleet_edit",grprename:"fleet_edit",umove:"fleet_edit",secmove:"fleet_edit",secnew:"fleet_edit",secopen:"fleet_edit",retireok:"fleet_edit",unretire:"fleet_edit",udelok:"fleet_edit",nsave:"fleet_edit",noff:"fleet_edit"};
 
 /* Сводка: общие счётчики + суточные часы. Источники и накопленные значения не смешиваются.
    Данные: hours — часы за день, book — явные опорные показания, ui — черновик бригады/даты. */
