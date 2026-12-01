@@ -623,6 +623,8 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
    в localStorage только сессию входа. */
 const SB_URL = 'https://dwndotktxomjlzuwmjer.supabase.co';
 const SB_KEY = 'sb_publishable_dtscIxr3e4JOtFdCfpqKdA_ABCJpY61';   // публичный ключ (sb_publishable_…)
+const MASTER_SECTIONS = Object.freeze({ master1: "krs1", master2: "krs", master3: "krs3", masterz: "zbs" });
+const masterSection = role => Object.hasOwn(MASTER_SECTIONS, role) ? MASTER_SECTIONS[role] : null;
 const DB_TABLES = ['refs', 'units', 'norms', 'book', 'hours', 'repairs', 'pend', 'well', 'log', 'failures', 'runs'];
 const DB_KEYS = { refs: ['key'], units: ['id'], norms: ['unit_id', 'id'], book: ['id'], hours: ['unit_id', 'day'],
   repairs: ['id'], pend: ['id'], well: ['id'], log: ['ck'], failures: ['id'], runs: ['id'] };
@@ -642,7 +644,7 @@ function makeDb(createClient, url = SB_URL, key = SB_KEY) {
       const p = chk(await sb.from('profiles').select('user_id,name,role').eq('user_id', s.user.id));
       if (!p || !p.length) return null;
       const perms = chk(await sb.from('permissions').select('*'));
-      const can = Object.fromEntries(perms.map(r => [r.action, !!r[p[0].role]]));
+      const can = Object.fromEntries(perms.map(r => [r.action, !!r[masterSection(p[0].role) ? "master" : p[0].role]]));
       return { uid: s.user.id, email: s.user.email, name: p[0].name || s.user.email, role: p[0].role, can, perms };
     },
     // since — только строки, изменённые позже этого времени (время базы, поле at): догрузка вместо полной выгрузки всей базы.
@@ -762,11 +764,12 @@ let H0COL = false, HSCOL = false;
 let SECTCOL = false, FOLCOL = false, WFCOL = false;   // WFCOL — well.field (месторождение, 10.11)   // FOLCOL — units.follow (часы по умолчанию — как другая единица, 10.11)
 const sectOf = u => u.sect || "krs";
 const wellId = () => (SECTS[SECT] && SECTS[SECT].w) || 1;   // 1 — КРС-2, 2 — ЗБС, 3 — КРС-1, 4 — КРС-3
-function inSect(R) {
-  const units = R.units.filter(u => sectOf(u) === SECT), ids = new Set(units.map(u => u.id)), mine = r => ids.has(r.unit_id);
+function inSect(R, sect = SECT, scoped = false) {
+  const units = R.units.filter(u => sectOf(u) === sect), ids = new Set(units.map(u => u.id)), mine = r => ids.has(r.unit_id);
   return { ...R, units, norms: R.norms.filter(mine), book: R.book.filter(mine), hours: R.hours.filter(mine), repairs: R.repairs.filter(mine),
     pend: R.pend.filter(mine), failures: (R.failures || []).filter(mine), runs: (R.runs || []).filter(mine),
-    log: R.log.filter(l => !l.unit_id || ids.has(l.unit_id)), well: R.well.filter(w => (w.id ?? 1) === wellId()) };
+    log: R.log.filter(l => (!scoped && !l.unit_id) || ids.has(l.unit_id)),
+    well: R.well.filter(w => (w.id ?? 1) === SECTS[sect].w) };
 }
 function fromRows(R0, pendingIds) {
   H0COL = R0.units.some(u => "h0" in u); HSCOL = R0.units.some(u => "hours_source" in u); SECTCOL = R0.units.some(u => "sect" in u); FOLCOL = R0.units.some(u => "follow" in u); WFCOL = (R0.well || []).some(w => "field" in w);
@@ -865,6 +868,7 @@ function diffRows(base, cur) {
 function makeSync(db, hooks) {
   let outbox = [], running = false, timer = null;
   const persist = () => IDB.set("outbox", outbox);
+  const eligible = o => !hooks.eligible || hooks.eligible(o);
   const api = {
     async init() {
       outbox = (await IDB.get("outbox")) || [];
@@ -873,9 +877,10 @@ function makeSync(db, hooks) {
       outbox = outbox.filter(o => { if (DB_KEYS[o.t].some(c => o.row[c] == null)) return false; const k = o.op + "#" + o.t + "#" + rowKey(o.t, o.row); if (o.op === "insert" && seen.has(k)) return false; seen.add(k); return true; });
       if (outbox.length !== n0) persist();
     },
-    get size() { return outbox.length; },
-    pendingIds() { return new Set(outbox.filter(o => o.t === "book").map(o => o.row.id)); },
-    pendingRows() { return outbox; },
+    get size() { return outbox.length - api.held; },
+    get held() { return outbox.filter(o => !eligible(o)).length; },
+    pendingIds() { return new Set(api.pendingRows().filter(o => o.t === "book").map(o => o.row.id)); },
+    pendingRows() { return outbox.filter(eligible); },
     enqueue(ops) {
       for (const o of ops) {
         const k = o.t + "#" + rowKey(o.t, o.row);
@@ -885,20 +890,23 @@ function makeSync(db, hooks) {
       persist(); api.kick();
     },
     kick() { clearTimeout(timer); timer = setTimeout(() => api.run(), 50); },
-    async run() {
+    async run(full = false) {
       if (running) return; running = true; let sent = 0, net = false, delSent = false;
       try {
-        while (outbox.length) {
-          const o = outbox[0];
+        if (hooks.beforeRun && !(await hooks.beforeRun(full, outbox.length))) return;
+        for (let i = outbox.findIndex(eligible); i >= 0; i = outbox.findIndex(eligible)) {
+          const o = outbox[i];
           try { await db.op(o); sent++; if (o.op === "delete") delSent = true; }
           catch (e) {
             const x = dbErr(e);
             if (x.kind === "net") { net = true; break; }
             if (x.kind !== "dup") hooks.rejected(o, x.text);
           }
-          outbox.shift(); persist();
+          const done = outbox.indexOf(o);
+          if (done >= 0) outbox.splice(done, 1);
+          persist();
         }
-        if (!net) await hooks.reload(sent, delSent);
+        if (!net) await hooks.reload(sent, delSent || full);
       } catch (e) { if (dbErr(e).kind !== "net") hooks.rejected(null, dbErr(e).text); net = true; }
       finally { running = false; hooks.status(net); if (net) { clearTimeout(timer); timer = setTimeout(() => api.run(), 20000); } }
     }
@@ -921,11 +929,13 @@ let SECT="krs";
 const W=h=>SECT!=="zbs"?h:String(h).replace(/Агрегат не заведён\. Главный механик добавляет его/g,"Установка не заведена. Главный механик добавляет её")
  .replace(/Агрегат не заполнен, а от его/g,"Установка не заполнена, а от её").replace(/Это агрегат — к нему/g,"Это установка — к ней").replace(/агрегата/g,"установки").replace(/агрегату/g,"установке")
  .replace(/агрегатом/g,"установкой").replace(/агрегате/g,"установке").replace(/агрегат(?![а-яё])/g,"установка").replace(/Агрегат стоит/g,"Установка стоит");
-const sectSw=cls=>`<div class="sects ${cls}" role="group" aria-label="Раздел">${cls==="rail"?`<span class="sc">Раздел</span>`:""}${Object.entries(SECTS).map(([k,x])=>`<button type="button" data-act="sect" data-s="${k}" aria-pressed="${k===SECT}" title="${esc(x.d)}">${x.t}</button>`).join("")}</div>`;
+const ownSect=()=>masterSection(ME?.role);
+const canOpenSect=k=>Object.hasOwn(SECTS,k)&&(!ownSect()||k===ownSect());
+const sectSw=cls=>`<div class="sects ${cls}" role="group" aria-label="Раздел">${cls==="rail"?`<span class="sc">Раздел</span>`:""}${Object.entries(SECTS).filter(([k])=>canOpenSect(k)).map(([k,x])=>`<button type="button" data-act="sect" data-s="${k}" aria-pressed="${k===SECT}" ${ownSect()?"disabled":""} title="${esc(x.d)}">${x.t}</button>`).join("")}</div>`;
 // Раздел ещё не заведён в базе (не запущен supabase/tools/add_zbs.sql, add_krs1.sql) — вместо экранов объяснение, чтобы ничего не записалось в КРС
 const sectEmpty=()=>!S.units.length&&BOOTED&&SECT!=="krs";
 const vSectEmpty=()=>{const x=SECTS[SECT];return `<div class="box empty"><b>В разделе ${x.t} пока нет оборудования.</b>${ME?.role==="admin"&&x.sql?`<p>Supabase → SQL Editor → <code>supabase/tools/${x.sql}</code> (${esc(x.doc)}).</p>`:""}</div>`};
-function setSect(k){if(!SECTS[k]||k===SECT)return;if(SHEET_OPEN)closeSheet(true);(S.days??={})[SECT]=SD();SECT=k;S.day=S.days[k]||null;rebuild();save();
+function setSect(k){if(!canOpenSect(k)||k===SECT)return;if(SHEET_OPEN)closeSheet(true);(S.days??={})[SECT]=SD();SECT=k;S.day=S.days[k]||null;rebuild();save();
  if(ROUTE)go("#/"+S.tab,true);else render();scrollTo(0,0)}
 const ic=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]||""}</svg>`;
 
@@ -1188,6 +1198,8 @@ function header(){
  if(S.queue){s.className="sync q";s.innerHTML=ic(S.online?"wifi":"wifi-off")+"Не отправлено: "+(pendList().length||S.queue)}
  else if(!S.online){s.className="sync q";s.innerHTML=ic("wifi-off")+"нет связи"}
  else{s.className="sync";s.innerHTML=ic("wifi")+(SYNCED?"отправлено "+SYNCED:"на связи")}
+ if(SYNC?.held){s.hidden=false;s.title="Есть записи вне текущего раздела. Они сохранены на устройстве.";
+  s.innerHTML+=' · вне раздела: '+SYNC.held}
  const past=srCount();   // = «Истёк срок службы» + «Просрочено» в «Сроках ТО»
  const cur=S.tab==="park"?"more":S.tab;
  $("#tabs").style.gridTemplateColumns=`repeat(${TABS.length},1fr)`;
@@ -1543,7 +1555,7 @@ function parseHash(){const h=location.hash.replace(/^#\/?/,"").split("/").map(de
 function applyRoute(guard=true){const r=parseHash();if(guard&&svShouldWarn()&&!SV_ALLOW&&r?.tab!=="svodka"){history.replaceState(history.state,"","#/svodka");svAsk(()=>{const h=r?.p?"#/"+r.p+"/"+encodeURIComponent(r.id)+(r.p==="u"&&r.sub!== "sroki"?"/"+r.sub:""):"#/"+(r?.tab||"svodka");go(h)});return}if(SHEET_OPEN)closeSheet(true);
  // ссылка на единицу (наряд, ремонт) другого раздела — переключить раздел, а не показать пустую страницу
  if(r&&r.p&&R&&R.units){const uid=r.p==="u"?r.id:r.p==="to"?((R.runs||[]).find(x=>x.id===r.id)||{}).unit_id:((R.repairs||[]).find(x=>x.id===r.id)||{}).unit_id;
-  const x=uid&&!U(uid)&&R.units.find(y=>y.id===uid);if(x&&SECTS[x.sect||"krs"]&&(x.sect||"krs")!==SECT){SECT=x.sect||"krs";rebuild();save()}}
+  const x=uid&&!U(uid)&&R.units.find(y=>y.id===uid);if(x&&canOpenSect(sectOf(x))&&sectOf(x)!==SECT){SECT=x.sect||"krs";rebuild();save()}}
  if(r&&r.tab){ROUTE=null;if(S.tab!==r.tab){S.tab=r.tab;save()}}else ROUTE=r&&r.p?r:null;
  saveUi();render();scrollTo(0,0)}
 function go(h,replace){if(svShouldWarn()&&!SV_ALLOW&&h!=="#/svodka"){svAsk(()=>go(h,replace));return}NAVD=true;if(location.hash===h)return applyRoute();if(replace)location.replace(h);else location.hash=h}
@@ -1903,7 +1915,7 @@ function vMore(){
  const q=pendList();
  let h=q.length?`<div class="sec">Не отправлено · ${q.length}</div><div class="box rows">${q.map(e=>`<div class="row"><span class="grow"><span class="nm">${esc(e.k)}${e.s?" · "+esc(e.s):""}</span>${e.d?`<span class="mt" style="display:block">${fmt(e.d)}</span>`:""}</span></div>`).join("")}</div><p class="note">Уйдёт само, когда появится связь.</p>`:"";
  if(isGM()||canPast())h+=`<div class="box rows">${isGM()?`<button class="row" data-act="gopark">${ic("settings")}<span class="grow"><span class="nm">Парк</span><span class="mt" style="display:block">оборудование, разделы, нормы</span></span>${ic("chevron-right")}</button>`:""}<button class="row" data-act="logopen">${ic("history")}<span class="grow"><span class="nm">Журнал изменений</span><span class="mt" style="display:block">кто, когда и что менял; удалённые записи истории — вернуть</span></span>${ic("chevron-right")}</button></div>`;
- h+=`<div class="box row"><span class="grow"><span class="nm">${byName(ME.name)}</span><span class="mt" style="display:block">${esc({admin:"администратор",gm:"главный механик",mech:"механик",master:"мастер",gd:"ГД",viewer:"просмотр",sandbox:"песочница"}[ME.role]||ME.role)}</span></span><button class="btn sec2" data-act="logout">Выйти</button></div>`;
+ h+=`<div class="box row"><span class="grow"><span class="nm">${byName(ME.name)}</span><span class="mt" style="display:block">${esc(ownSect()?"мастер · "+SECTS[ownSect()].t:({admin:"администратор",gm:"главный механик",mech:"механик",master:"мастер",gd:"ГД",viewer:"просмотр",sandbox:"песочница"}[ME.role]||ME.role))}</span></span><button class="btn sec2" data-act="logout">Выйти</button></div>`;
  if(SANDBOX()&&SB_BACKUP)h+=`<div class="box row"><span class="grow">Прежние тестовые данные сохранены отдельно.</span><button class="btn sec2" data-act="sbexport">Скачать резервную копию</button></div>`;
  return h;
 }
@@ -2529,7 +2541,7 @@ const DB = READY ? makeDb(typeof makeMockSupabase === "function" ? MOCK_SB.creat
 let ME = null, SYNC = null, R = null, BASE = null, BOOTED = false, WAIT = false, rtOff = null, rtT = null, SYNCED = "";
 
 const emptyR = () => Object.fromEntries(DB_TABLES.map(t => [t, []]));
-const uiRole = (role, saved) => role === "admin" || role === "sandbox" ? (ROLES[saved] ? saved : "gm") : role === "viewer" ? "gd" : role;
+const uiRole = (role, saved) => role === "admin" || role === "sandbox" ? (ROLES[saved] ? saved : "gm") : role === "viewer" ? "gd" : masterSection(role) ? "master" : role;
 /* Песочница (роль sandbox): данные читаются из базы, а все правки — только в этом браузере (SB_OPS поверх базы).
    База и сама не примет запись от этой роли (private.can → false). Сверху — пример истории, помеченный «пример». */
 const SANDBOX = () => !!ME && ME.role === "sandbox";
@@ -2548,6 +2560,20 @@ function overlay(R0, ops) {
     else arr.push({ by_name: ME.name, who: ME.name, at: null, v: 1, ...o.row });
   }
   return R1;
+}
+const scopedRows = rows => ownSect() ? inSect(rows, ownSect(), true) : rows;
+function scopedOperation({ t, row }) {
+  const sect = ownSect();
+  if (!sect) return true;
+  if (t === "well") return row.id === SECTS[sect].w;
+  return !!row.unit_id && R.units.some(u => u.id === row.unit_id && sectOf(u) === sect);
+}
+async function checkMasterRole(full, queued) {
+  if ((ME.role !== "master" && !ownSect()) || (!full && !queued)) return true;
+  const current = await DB.me();
+  if (current?.role === ME.role && current.uid === ME.uid) return true;
+  location.reload();
+  return false;
 }
 function rebuild() {
   const ui = { tab: S.tab, draft: S.draft, role: S.role, day: S.day, days:S.days, sec: S.sec };
@@ -2586,6 +2612,7 @@ async function reload(sent, full) {
     }
     if (R.log && R.log.length > LOG_KEEP) R.log = R.log.sort((a, b) => String(b.at || b.cat || "").localeCompare(String(a.at || a.cat || ""))).slice(0, LOG_KEEP);
   }
+  R = scopedRows(R);
   IDB.set("R", R);
   if (sent) SYNCED = now();
   if (busy()) { WAIT = true; return; }
@@ -2615,16 +2642,17 @@ async function start() {
   if (!ME) { await DB.signOut(); return showLogin("У вас ещё нет роли — администратору: Table Editor → profiles → role"); }
   if (meC && meC.uid !== ME.uid) await IDB.clear();          // в телефоне был другой человек — его кэш не показываем
   IDB.set("me", ME);
-  SYNC = makeSync(DB, { reload, status: net => { const was = S.online; S.online = !net; S.queue = SYNC.size; header(); if(BOOTED&&S.tab==="svodka")svPaintFooter(); if (BOOTED && was !== S.online && !busy()) render(); }, rejected });
+  SYNC = makeSync(DB, { reload, eligible: scopedOperation, beforeRun: checkMasterRole, status: net => { const was = S.online; S.online = !net; S.queue = SYNC.size; header(); if(BOOTED&&S.tab==="svodka")svPaintFooter(); if (BOOTED && was !== S.online && !busy()) render(); }, rejected });
   await SYNC.init();
   const ui = (await IDB.get("ui")) || {};
-  R = (await IDB.get("R")) || emptyR();
+  R = scopedRows((await IDB.get("R")) || emptyR());
+  if (ownSect()) await IDB.set("R", R);
   // Первый заход за сутки (по Москве) — утренний экран: Сводка (у ГД — Работы); повторные заходы в те же сутки — где остановился
   if(ui.draft&&Object.keys(ui.draft).some(k=>/^\d{4}-\d\d-\d\d$/.test(k))&&!(await IDB.get("sv-draft-backup-v1")))await IDB.set("sv-draft-backup-v1",{draft:clone(ui.draft),sect:ui.sect||"krs",at:new Date().toISOString()});
   const first = ui.seen !== TODAY;
   S.tab = first || !ui.tab ? ({ gd: "work", viewer: "work" }[ME.role] || "svodka") : ui.tab;
   if (first && location.hash) history.replaceState(null, "", "#/" + S.tab);
-  S.draft = ui.draft || {}; S.sec = ui.sec || {}; S.role = uiRole(ME.role, ui.role); SECT = SECTS[ui.sect] ? ui.sect : "krs";SV_LEGACY_SECT=SECT;S.days=ui.days||{};S.day=S.days[SECT]||ui.day||null;
+  S.draft = ui.draft || {}; S.sec = ui.sec || {}; S.role = uiRole(ME.role, ui.role); SECT = ownSect() || (canOpenSect(ui.sect) ? ui.sect : "krs");SV_LEGACY_SECT=ui.sect||"krs";S.days=ui.days||{};S.day=S.days[SECT]||(!ownSect()||ui.sect===SECT?ui.day:null)||null;
   if (SANDBOX()) {
     const current=await IDB.get(SB_EDIT_KEY);SB_BACKUP=!!(await IDB.get("sb-legacy-backup"))||!!(await IDB.get("sb-last-backup"));
     if(current===undefined){const old=(await IDB.get("sb"))||[];
@@ -2635,11 +2663,12 @@ async function start() {
   }
   rebuild(); BOOTED = true;
   // ТО, начатые до общей таблицы и хранившиеся только в этом телефоне, — в общую таблицу (отправятся сами)
-  const legacy = (ui.runs || []).filter(r => r && r.id && !S.runs.some(x => x.id === r.id));
+  const legacy = (ui.runs || []).filter(r => r && r.id && !S.runs.some(x => x.id === r.id) && (!ownSect() || S.units.some(u => u.id === r.u)));
   if (legacy.length) { S.runs.push(...legacy.map(r => ({ ...r, closed: null, parts: r.parts || [] }))); save(); } $("#login").hidden = true; render(); routeBoot();
-  SYNC.run(); liveSub();
+  SYNC.run(true); liveSub();
 }
 async function siteLogout() {
+  if (SYNC?.held) return toast("Есть неотправленные записи вне текущего раздела. Обратитесь к администратору.");
   if (SYNC && SYNC.size) return toast("Не всё отправлено (" + SYNC.size + ") — выйти можно, когда появится связь и всё уйдёт");
   if (rtOff) rtOff();
   await DB.signOut(); await IDB.clear(); location.reload();
@@ -2651,11 +2680,11 @@ function liveSub() {
   rtOff = DB.subscribe(() => { clearTimeout(rtT); rtT = setTimeout(() => SYNC.run(), 400); },
     st => { if (st === "CHANNEL_ERROR" || st === "TIMED_OUT") setTimeout(liveSub, 20000); });
 }
-document.addEventListener("visibilitychange", () => { if (SYNC && !document.hidden) SYNC.run(); });
+document.addEventListener("visibilitychange", () => { if (SYNC && !document.hidden) SYNC.run(true); });
 addEventListener("online", () => { if (SYNC) SYNC.run(); });
 addEventListener("offline", () => { S.online = false; if (BOOTED) { header(); if (!busy()) render(); } });
 setInterval(() => { if (WAIT && BOOTED && !busy()) { WAIT = false; rebuild(); render(); refreshSheet(); } }, 1000);
-setInterval(() => { if (SYNC && !document.hidden) SYNC.run(); }, 5 * 60000);   // подстраховка: изменения от других приходят сразу (realtime)
+setInterval(() => { if (SYNC && !document.hidden) SYNC.run(true); }, 5 * 60000);   // полная сверка также убирает удалённые строки
 // Попросить браузер не стирать данные сайта (iPhone: вместе с установкой на экран «Домой»).
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 // Офлайн: страница кэшируется и открывается без связи (site/sw.js); только на настоящем адресе, не из файла
