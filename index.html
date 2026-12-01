@@ -554,6 +554,12 @@ body:has(.sv-new) #view{padding-bottom:150px}
 @media(max-width:1190px) and (min-width:1000px){.sv-new-row{grid-template-columns:26px minmax(150px,1.5fr) 92px 78px 100px minmax(110px,1fr);gap:8px}.sv-notehead{display:none}.sv-note{grid-column:2/-1;margin-top:-12px}.sv-row-message{grid-column:2/-1}}
 @media(max-width:999px){.sv-new-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px}.sv-arrow{display:none}.sv-name{grid-column:1/-1;padding:0 0 4px}.sv-name .ulink{font-size:15px}.sv-yesterday{padding:0 8px}.sv-delta,.sv-today{align-self:start}.sv-new-head{padding:10px 12px;min-height:68px}.sv-new-head .sv-colname,.sv-eqhead,.sv-termhead,.sv-notehead{display:none}.sv-new-head span{font-size:11px}.sv-new-head b{font-size:12px}.sv-new-row.sv-main .sv-name{padding-right:38px}.sv-new-row.sv-main{position:relative}.sv-main .sv-arrow{display:block;position:absolute;right:4px;top:4px}.sv-to{grid-column:1/3;min-width:0}.sv-note{grid-column:3;text-align:right}.sv-note-btn{text-align:right}.sv-row-message{grid-column:1/-1}.sv-new-row .hin,.sv-counter{height:48px;font-size:17px}.sv-section,.sv-group{padding:8px 12px;font-size:13px}.sv-group .lnk{font-size:12px}.sv-pvo{width:100%;justify-content:flex-end}.sv-sendbar{display:block}.sv-sendbar>div{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:9px}.sv-sendbar b{font-size:12px}.sv-sendbar .mt{font-size:11px;margin:0}.sv-upload.btn{width:100%;min-width:0}.sv-sendbar{padding:10px 12px}.sv-sendbar>div{margin-bottom:6px}.sv-new-head{display:none}.sv-field-label{display:block;min-height:32px;margin:0 0 4px;font:12px/16px var(--sans);color:var(--mute);text-align:right}.sv-field-label span{display:block}.sv-delta .sv-field-label{font-weight:600;color:var(--ink)}.sv-reading{height:48px;line-height:48px}.sv-yesterday{align-self:start}}
 
+#pk-list [aria-current="true"]{box-shadow:inset 4px 0 currentColor;background:var(--panel,#eee)}
+.unit-editor .unit-identity{position:sticky;top:0;z-index:2;background:var(--bg,#deddda);border-bottom:1px solid currentColor;padding:10px 0}
+.unit-editor .unit-identity h2{margin:3px 0;overflow-wrap:anywhere}
+.unit-editor .grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.unit-editor .sec{margin-top:24px}
+@media(max-width:540px){.unit-editor .grid2{grid-template-columns:minmax(0,1fr)}}
 </style>
 
 </head>
@@ -949,7 +955,7 @@ const U=id=>S.units.find(u=>u.id===id);
 const alive=()=>S.units.filter(u=>!u.off);
 const AGG=()=>alive().find(u=>u.agg);
 // Набор бригады: агрегат и всё, что к нему привязано (по бригадам пока не делим — ADR 0001)
-const brig=()=>{const a=AGG();return a?[a,...alive().filter(u=>u.parent===a.id)]:[]};
+const brig=()=>{const a=AGG();return alive().filter(u=>u===a||!u.agg&&(!u.parent||u.parent===a?.id))};
 const N=(u,id)=>U(u).norms.find(n=>n.id===id);
 const isGM=()=>S.role==="gm";
 
@@ -1237,7 +1243,7 @@ const cmtOf=(id,D)=>{const d=svDraft(D)[id];return d&&d.c!==undefined?d.c:((dayC
 // Ближайшее ТО у единиц (смазка, проверки и срок службы — в «Сроках ТО»): только просрочено и ≤ 7 сут
 function toOf(us){let b=null;us.forEach(u=>termOf(u).forEach(r=>{if(r.n.grp!=="ТО"||r.n.cnt==="life"||(r.lvl!=="past"&&r.lvl!=="week"))return;if(!b||(r.eff??-1e9)<(b.r.eff??-1e9))b={u,r}}));return b}
 const toTxt=(b,who)=>b?`<span class="tot">${who?`<span class="mt">${esc(U(b.u.id).name)}:</span> `:""}${esc(b.r.label)} ${b.r.lvl==="past"?`<b class="critw">просрочено</b>`:`<span class="amb">${b.r.eff<1?"сегодня":"через "+Math.floor(b.r.eff)+" сут"}</span>`}</span>`:"";
-const svOpen=k=>secOpen("sv:"+k,k==="aux"||k==="pvo");
+const svOpen=k=>secOpen("sv:"+k,k==="aux"||k==="pvo"||k==="independent");
 // Строки Сводки — одни для ПК (таблица) и телефона (список)
 function svRows(D){const hu=brig().filter(u=>u.hours&&!u.agg),nodes=hu.filter(asAgg),pvo=hu.filter(isPvo),aux=hu.filter(u=>!asAgg(u)&&!isPvo(u));
  const spec=u=>svDraft(D)[u.id]?.m!==undefined||ownVal(u,D)!=null||!!cmtOf(u.id,D)||unitState(u.id).s!=="work";
@@ -1249,7 +1255,8 @@ function svRows(D){const hu=brig().filter(u=>u.hours&&!u.agg),nodes=hu.filter(as
  const grp=(k,n,us,total)=>{if(!us.length)return;const o=svOpen(k);
   R.push({t:"grp",k,n,us,total,open:o,summ:cnt(us)});
   (o?us:us.filter(spec)).forEach(u=>R.push({t:"item",u,deep:1}))};
- grp("aux","Вспомогательное оборудование",aux,false);
+ grp("aux","Вспомогательное оборудование",aux.filter(u=>u.parent),false);
+ grp("independent","Самостоятельное оборудование",aux.filter(u=>!u.parent),false);
  grp("pvo",(pvo[0]&&pvo[0].grp||"ПВО").replace(/^\d+\.\s*/,""),pvo,true);
  return R}
 const stTxt=u=>{const s=unitState(u.id).s;return s==="zip"?"ждёт ЗИП":s==="fail"?"отказ":s==="repair"?"в ремонте":""};
@@ -1861,9 +1868,9 @@ function vSections(){const ch=secUnits(),gs=grpList(ch);
 let PK_Q="";
 function vPark(){
  const pq=PK_Q.trim();const hit=u=>eqMatch(u,pq);
- const aggs=S.units.filter(u=>u.agg&&!u.off);const loose=alive().filter(u=>!u.agg&&!aggs.some(a=>a.id===u.parent));const off=S.units.filter(u=>u.off);
+ const aggs=S.units.filter(u=>u.agg&&!u.off);const loose=alive().filter(u=>!u.agg&&!aggs.some(a=>a.id===u.parent)&&hit(u));const off=S.units.filter(u=>u.off&&hit(u));
  const flags=u=>{const f=[];if(!u.sn)f.push("нет зав. №");if(!u.start)f.push("нет даты ввода");return f};
- const row=u=>{const f=flags(u),norms=u.norms.filter(n=>!n.off).length;return`<button class="row" data-act="uedit" data-u="${u.id}"><span class="grow"><span class="nm">${esc(u.name)}${u.type?" <span class='mt'>"+esc(u.type)+"</span>":""}</span><span class="mt" style="display:block">${u.sn?"зав. № "+esc(u.sn):"—"}${u.made?" · "+esc(u.made):""} · ${norms?"норм "+norms:"Нет норм"}${f.length?` · <span style="color:var(--attention)">${f.join(", ")}</span>`:""}</span></span>${ic("chevron-right")}</button>`};
+ const row=u=>{const f=flags(u),norms=u.norms.filter(n=>!n.off).length;return`<button class="row" data-act="uedit" data-u="${u.id}" ${sheetFn===vUnitEdit&&ED?.id===u.id?'aria-current="true"':""}><span class="grow"><span class="nm">${esc(u.name)}${u.type?" <span class='mt'>"+esc(u.type)+"</span>":""}</span><span class="mt" style="display:block">${u.sn?"зав. № "+esc(u.sn):"—"}${u.made?" · "+esc(u.made):""} · ${norms?"норм "+norms:"Нет норм"}${f.length?` · <span style="color:var(--attention)">${f.join(", ")}</span>`:""}</span></span>${ic("chevron-right")}</button>`};
  let h=`<input class="f" id="pk-q" type="search" placeholder="Найти в парке: название, тип, зав. №, раздел" value="${esc(PK_Q)}" autocomplete="off" style="width:100%;margin-bottom:10px"><div id="pk-list"><div class="btns"><button class="btn" data-act="uedit" data-u="">${ic("plus")}Добавить единицу</button><button class="btn sec2" data-act="secopen">${ic("list-check")}Разделы · ${grpList(alive().filter(u=>aggs.some(a=>a.id===u.parent))).length}</button><button class="btn sec2" data-act="logopen">${ic("history")}Журнал изменений · ${S.log.length}</button></div>
  <p class="note">Без норм — ${alive().filter(u=>!maintenanceParent(u)&&!u.norms.some(n=>!n.off)).length} поз. · Без исходных данных для срока — ${alive().flatMap(u=>lines(u.id)).filter(r=>r.lvl==="nodata").length}</p>
  <p class="note">Всё, что меняется здесь, записывается в журнал: кто, когда, что было и почему. Записи сервисных книжек не удаляются.</p>`;
@@ -1871,46 +1878,49 @@ function vPark(){
   h+=`<div class="sec agg">Подъёмный агрегат — главный · ${esc(uname(a))}${a.sn?" № "+esc(a.sn):""} · привязано ${ch.length}</div><div class="box rows aggbox">${row(a)}</div>`;
   grpList(ch).forEach(g=>{
    h+=`<div class="box rows park-g"><div class="row gh"><span class="grow mt" style="margin:0">${esc(g)} · ${ch.filter(u=>(u.grp||"Прочее")===g).length}</span><button class="lnk big" data-act="grprename" data-g="${esc(g)}">Переименовать раздел</button></div>${ch.filter(u=>(u.grp||"Прочее")===g).map(row).join("")}</div>`})});
- h+=`</div>`;
  if(pq&&!alive().some(hit))h+=`<p class="note">Ничего не найдено по «${esc(PK_Q)}».</p>`;
- if(loose.length)h+=`<div class="sec">Не привязано к агрегату (склад, резерв) · ${loose.length}</div><div class="box rows">${loose.map(row).join("")}</div>`;
+ if(loose.length)h+=`<div class="sec">Самостоятельное оборудование · ${loose.length}</div><div class="box rows">${loose.map(row).join("")}</div>`;
  if(off.length)h+=`<div class="sec">Списано · ${off.length}</div>${openPark.off?`<div class="box rows">${off.map(row).join("")}</div>`:`<button class="box row" data-act="parkfold" data-k="off"><span class="grow mt" style="margin:0">Показать ${off.length}</span>${ic("chevron-right")}</button>`}`;
- return h;
+ return h+"</div>";
 }
 let ED=null; // черновик карточки единицы
-function edFrom(id){const u=id?U(id):null;ED=u?clone(u):{id:"",name:"",type:"",sn:"",made:"",maker:"",start:"",doc:"",grp:(grpList(S.units.filter(u=>!u.off&&!u.agg)).pop()||""),parent:AGG()?.id||"",follow:"",agg:false,hours:false,params:[],limits:[],norms:[],note:""};ED.copy="";ED0=JSON.stringify({...ED,copy:""});}
-let ED0="",NE0="";
+function edFrom(id){editReason="";const u=id?U(id):null;ED=u?clone(u):{id:"",name:"",type:"",sn:"",made:"",maker:"",start:"",doc:"",grp:"",parent:"",h0h:"",h0day:"",follow:"",agg:false,hours:false,params:[],limits:[],norms:[],note:""};ED.copy="";ED0=JSON.stringify({...ED,copy:""});}
+let ED0="",NE0="",editReason="";
 function edBack(id){if(!ED||ED.id!==id)edFrom(id)}
-function edGrab(){if(!ED)return;const v=k=>{const el=$("#e-"+k);return el?(el.type==="checkbox"?el.checked:el.value.trim()):ED[k]};
+function edGrab(){if(!ED)return;editReason=$("#e-why")?.value??editReason;const v=k=>{const el=$("#e-"+k);return el?(el.type==="checkbox"?el.checked:el.value.trim()):ED[k]};
  ["name","type","sn","made","maker","start","h0h","h0day","doc","grp","parent","follow","note","copy"].forEach(k=>ED[k]=v(k)??"");ED.agg=v("agg");ED.hours=v("hours");if(ED.agg)ED.parent="";
  ED.limits=ED.limits.map((l,i)=>({t:$("#l-t-"+i)?.value.trim()??l.t,v:$("#l-v-"+i)?.value.trim()??l.v,src:$("#l-s-"+i)?.value.trim()??l.src}));
  ED.params=ED.params.map((p,i)=>[$("#p-k-"+i)?.value.trim()??p[0],$("#p-v-"+i)?.value.trim()??p[1]]);}
 function vUnitEdit(){
  const e=ED,isNew=!e.id;const aggs=S.units.filter(u=>u.agg&&!u.off&&u.id!==e.id);const recs=e.id?unitDeps(e.id):0;
- const f=(k,t,ph,type)=>`<label class="fl">${t}<input class="f" id="e-${k}" ${type?`type="${type}"`:""} value="${esc(e[k])}" placeholder="${esc(ph||"")}"></label>`;
+ const f=(k,t,ph,type)=>`<label class="fl">${t}<input class="f" autocomplete="off" id="e-${k}" ${type?`type="${type}"`:""} value="${esc(e[k])}" placeholder="${esc(ph||"")}"></label>`;
  const live_=e.id?U(e.id):null;
- return `<div class="shead"><h2>${isNew?"Новая единица":"Карточка · "+esc(e.name)}</h2><button class="x" data-act="close" aria-label="Закрыть">${ic("x")}</button></div>
- <div class="grid2">${f("name","Наименование","")}${f("type","Тип / марка","")}${f("sn","Заводской №","")}${f("maker","Изготовитель","")}${f("made","Выпуск","04.2026 или 2026")}${f("start","Ввод в эксплуатацию","","date")}${H0COL?f("h0h","Наработка на начало учёта, м/ч","из ведомости")+f("h0day","Наработка на дату","","date"):""}
- <label class="fl">Группа<input class="f" id="e-grp" list="grps" value="${esc(e.grp)}"></label><datalist id="grps">${grpList(S.units.filter(u=>!u.off)).map(g=>`<option value="${esc(g)}">`).join("")}</datalist>
- <label class="fl">Привязано к агрегату<select class="f" id="e-parent" ${e.agg?"disabled":""}>${opt("","— не привязано (склад, резерв)",e.parent)}${aggs.map(a=>opt(a.id,uname(a)+(a.sn?" № "+a.sn:""),e.parent)).join("")}</select></label>
- ${f("doc","Документ (паспорт, РЭ)","Паспорт … (скан)")}
- <label class="fl">Примечание<input class="f" id="e-note" value="${esc(e.note)}"></label></div>
- ${isNew?"":`<div class="btns"><button class="btn sec2" data-act="umove" data-u="${e.id}" data-d="-1">Выше в разделе</button><button class="btn sec2" data-act="umove" data-u="${e.id}" data-d="1">Ниже в разделе</button></div>`}
- <label class="chk"><input type="checkbox" id="e-agg" ${e.agg?"checked":""}> Это агрегат — к нему привязывают оборудование</label>
- <label class="chk"><input type="checkbox" id="e-hours" ${e.hours?"checked":""}> Мастер вводит наработку (м/ч) в Сводке</label>
- ${e.agg?"":`<label class="fl">Часы в Сводке по умолчанию — как<select class="f" id="e-follow">${opt("","агрегат (или общее время ПВО)",e.follow)}${opt("zero","0 ч — часы вписывают сами (вертлюг и т. п.)",e.follow)}${alive().filter(x=>x.hours&&!x.agg&&x.id!==e.id&&!x.follow&&(x.id===e.follow||/двигател|ДВС|ДЭС|дизел/i.test(x.name+" "+(x.type||"")))).map(x=>opt(x.id,uname(x)+(x.sn?" № "+x.sn:""),e.follow)).join("")}</select></label>`}
+ const lastDay=live_?[meterAnchor(e.id,TODAY)?.day,...Object.keys(S.hours[e.id]||{})].filter(d=>d&&d<=TODAY).sort().pop():null;
+ const current=lastDay?totalAt(e.id,lastDay):null;
+ return `<form class="unit-editor" autocomplete="off" onsubmit="return false"><div class="shead unit-identity"><div class="grow"><span class="mt">${esc(SECTS[SECT].t)} · Парк</span><h2>${isNew?"Новая единица":esc(uname(live_))}</h2>${isNew?"":`<b>${live_.sn?"Зав. № "+esc(live_.sn):"Заводской № не указан"}</b>`}</div><button type="button" class="x" data-act="close" aria-label="Закрыть">${ic("x")}</button></div>
+ <div class="sec">Паспорт оборудования</div><div class="grid2">${f("name","Наименование")}${f("type","Тип / марка")}${f("sn","Заводской №")}${f("maker","Изготовитель")}${f("made","Выпуск","ММ.ГГГГ или ГГГГ")}${f("start","Ввод в эксплуатацию","","date")}${f("doc","Документ (паспорт, РЭ)")}${f("note","Примечание")}</div>
+ <div class="sec">Место в парке</div><div class="grid2">${f("grp","Группа оборудования")}
+ <label class="fl">Агрегат<select class="f" id="e-parent" ${e.agg?"disabled":""}>${opt("",e.agg?"Сам агрегат":"Самостоятельное оборудование",e.parent)}${aggs.map(a=>opt(a.id,uname(a)+(a.sn?" № "+a.sn:""),e.parent)).join("")}</select></label></div>
+ <label class="chk"><input type="checkbox" id="e-agg" ${e.agg?"checked":""}> Это агрегат со своим оборудованием</label>
+ ${isNew?"":`<div class="btns"><button type="button" class="btn sec2" data-act="umove" data-u="${e.id}" data-d="-1">Выше в разделе</button><button type="button" class="btn sec2" data-act="umove" data-u="${e.id}" data-d="1">Ниже в разделе</button></div>`}
+
+ <div class="sec">Учёт наработки</div>
+ <label class="chk"><input type="checkbox" id="e-hours" ${e.hours?"checked":""}> Включить в суточную сводку бригады</label>
+ ${e.hours&&!e.agg?`<label class="fl">Откуда брать часы за сутки<select class="f" id="e-follow">${opt("",isPvo(e)?"Общее время ПВО":e.parent?"Как у агрегата":"Мастер вводит вручную",e.follow)}${opt("zero","Начинать с 0 ч",e.follow)}${alive().filter(x=>x.id!==e.id&&(x.id===e.follow||x.hours&&!x.agg&&!x.follow&&/двигател|ДВС|ДЭС|дизел/i.test(x.name+" "+(x.type||"")))).map(x=>opt(x.id,uname(x)+(x.sn?" № "+x.sn:""),e.follow)).join("")}</select></label>`:""}
+ ${current==null?"":`<p>Счётчик на ${fmt(lastDay)} · <b>${fmtN(current)} м/ч</b></p>`}
+ ${H0COL?`<div class="grid2">${f("h0h","Исходное показание, м/ч")}${f("h0day","Дата исходного показания","","date")}</div><p class="note">От этого показания считаются последующие моточасы.${e.h0src?" Источник: "+esc(e.h0src):""}</p>`:""}
  ${isNew?`<label class="fl">Скопировать нормы и допуски с<select class="f" id="e-copy">${opt("","— не копировать",e.copy)}${alive().filter(u=>u.norms.length).map(u=>opt(u.id,uname(u)+(u.sn?" № "+u.sn:""),e.copy)).join("")}</select></label>`:""}
- <div class="sec">Допуски и износ</div><div class="box rows">${e.limits.map((l,i)=>`<div class="erow"><input class="f" id="l-t-${i}" value="${esc(l.t)}" placeholder="Что меряют"><input class="f" id="l-v-${i}" value="${esc(l.v)}" placeholder="Допуск"><input class="f" id="l-s-${i}" value="${esc(l.src)}" placeholder="Источник"><button class="x" data-act="dellim" data-i="${i}" aria-label="Убрать строку">${ic("x")}</button></div>`).join("")||'<div class="empty">Нет</div>'}</div>
- <button class="lnk" data-act="addlim">+ Допуск</button>
- <div class="sec">Паспортные данные</div><div class="box rows">${e.params.map((p,i)=>`<div class="erow two"><input class="f" id="p-k-${i}" value="${esc(p[0])}" placeholder="Параметр"><input class="f" id="p-v-${i}" value="${esc(p[1])}" placeholder="Значение"><button class="x" data-act="delpar" data-i="${i}" aria-label="Убрать строку">${ic("x")}</button></div>`).join("")||'<div class="empty">Нет</div>'}</div>
- <button class="lnk" data-act="addpar">+ Параметр</button>
- <label class="fl">Почему меняете (в журнал)<input class="f" id="e-why" placeholder="Например: сверил с паспортом"></label>
- <button class="btn wide" data-act="usave">${isNew?"Добавить в парк":"Сохранить карточку"}</button>
- ${isNew?"":`<div class="sec">Нормы · ${live_.norms.filter(n=>!n.off).length}</div><div class="box rows">${live_.norms.map(n=>`<button class="row" data-act="nedit" data-u="${e.id}" data-n="${n.id}" ${n.off?'style="opacity:.55"':""}><span class="grow"><span class="nm">${esc(n.name)}${n.off?" · убрана":""}</span><span class="mt" style="display:block">${esc(n.grp)} · ${esc(normText(n))}</span><span class="src" style="display:block">${esc(n.src||"")} · v${n.v}</span></span>${ic("chevron-right")}</button>`).join("")||'<div class="empty">Норм нет</div>'}</div>
- <button class="btn sec2 wide" data-act="nedit" data-u="${e.id}" data-n="">${ic("plus")}Добавить норму</button>
- <div class="sec">Списание</div><div class="btns">${live_.off?`<button class="btn sec2" data-act="unretire" data-u="${e.id}">Вернуть в парк</button>`:`<button class="btn sec2" data-act="retire" data-u="${e.id}">Списать</button>`}${recs.n?"":`<button class="btn sec2 danger" data-act="udel" data-u="${e.id}">Удалить совсем</button>`}</div>
+ <div class="sec">Допуски и износ</div><div class="box rows">${e.limits.map((l,i)=>`<div class="erow"><input class="f" id="l-t-${i}" value="${esc(l.t)}" placeholder="Что меряют"><input class="f" id="l-v-${i}" value="${esc(l.v)}" placeholder="Допуск"><input class="f" id="l-s-${i}" value="${esc(l.src)}" placeholder="Источник"><button type="button" class="x" data-act="dellim" data-i="${i}" aria-label="Убрать строку">${ic("x")}</button></div>`).join("")||'<div class="empty">Нет</div>'}</div>
+ <button type="button" class="lnk" data-act="addlim">+ Допуск</button>
+ <div class="sec">Паспортные данные</div><div class="box rows">${e.params.map((p,i)=>`<div class="erow two"><input class="f" id="p-k-${i}" value="${esc(p[0])}" placeholder="Параметр"><input class="f" id="p-v-${i}" value="${esc(p[1])}" placeholder="Значение"><button type="button" class="x" data-act="delpar" data-i="${i}" aria-label="Убрать строку">${ic("x")}</button></div>`).join("")||'<div class="empty">Нет</div>'}</div>
+ <button type="button" class="lnk" data-act="addpar">+ Параметр</button>
+ <label class="fl">Почему меняете (в журнал)<input class="f" id="e-why" value="${esc(editReason)}" placeholder="Например: сверил с паспортом"></label>
+ <button type="button" class="btn wide" data-act="usave">${isNew?"Добавить в парк":"Сохранить карточку"}</button>
+ ${isNew?"":`<div class="sec">Нормы · ${live_.norms.filter(n=>!n.off).length}</div><div class="box rows">${live_.norms.map(n=>`<button type="button" class="row" data-act="nedit" data-u="${e.id}" data-n="${n.id}" ${n.off?'style="opacity:.55"':""}><span class="grow"><span class="nm">${esc(n.name)}${n.off?" · убрана":""}</span><span class="mt" style="display:block">${esc(n.grp)} · ${esc(normText(n))}</span><span class="src" style="display:block">${esc(n.src||"")} · v${n.v}</span></span>${ic("chevron-right")}</button>`).join("")||'<div class="empty">Норм нет</div>'}</div>
+ <button type="button" class="btn sec2 wide" data-act="nedit" data-u="${e.id}" data-n="">${ic("plus")}Добавить норму</button>
+ <div class="sec">Списание</div><div class="btns">${live_.off?`<button type="button" class="btn sec2" data-act="unretire" data-u="${e.id}">Вернуть в парк</button>`:`<button type="button" class="btn sec2" data-act="retire" data-u="${e.id}">Списать</button>`}${recs.n?"":`<button type="button" class="btn sec2 danger" data-act="udel" data-u="${e.id}">Удалить совсем</button>`}</div>
  <p class="note">${recs.n?"Удалить нельзя — есть: "+recs.txt+". Можно только списать, всё сохранится.":"Ничего не связано с этой единицей — можно удалить совсем."}</p>
- <div class="sec">Журнал этой единицы</div><div class="box rows">${logRows(S.log.filter(l=>l.u===e.id))}</div>`}`;
+ <div class="sec">Журнал этой единицы</div><div class="box rows">${logRows(S.log.filter(l=>l.u===e.id))}</div>`}</form>`;
 }
 let NE=null;
 function vNorm(){
@@ -1986,13 +1996,14 @@ function sheetDirty(){
  if(sheetFn===vPast&&PF&&!PF.saving)return !!((!PF.title&&(PF.op||PF.date))||String(PF.h).trim()||PF.text.trim()||(PF.parts||[]).some(p=>p.n));
  if(sheetFn===vFailForm&&FF&&FF.id&&!FF.saving)return !!(FF.dop.trim()||FF.cause.trim()||FF.fix.trim()||String(FF.npv).trim()||String(FF.hours_at).trim()||(FF.parts||[]).some(p=>p.n));
  if(sheetFn===vFailForm&&FF&&!FF.saved)return !!(FF.what||FF.cause||FF.fix||FF.uq||String(FF.npv||"").trim()||(FF.parts||[]).some(p=>p.n));
- if(sheetFn===vUnitEdit&&ED){edGrab();return JSON.stringify({...ED,copy:""})!==ED0}
+ if(sheetFn===vUnitEdit&&ED){edGrab();return !!ED.copy||!!editReason||JSON.stringify({...ED,copy:""})!==ED0}
  if(sheetFn===vNorm&&NE){nGrab();return JSON.stringify({...NE,_why:""})!==NE0}
  return false}
 function askClose(){return !sheetDirty()||confirm("Закрыть без сохранения? Введённое пропадёт.")}
-function openSheet(fn,wide){if(!SHEET_OPEN){LASTFOCUS=document.activeElement;SHEET_OPEN=true;if(!(history.state&&history.state.sh))history.pushState({sh:1},"")}sheetFn=fn;$("#sheetIn").innerHTML=W(fn());$("#sheetIn").classList.toggle("wide",!!wide);$("#sheet").classList.toggle("w",!!wide);$("#scrim").hidden=$("#sheet").hidden=false;document.body.classList.add("sheet-open");$("#sheet").scrollTop=0;document.body.classList.toggle("park-open",S.tab==="park"&&!!wide);const sh=$("#sheet");sh.setAttribute("tabindex","-1");sh.focus({preventScroll:true})}
+function markParkUnit(id){document.querySelectorAll('#pk-list [data-act="uedit"][data-u]').forEach(b=>{if(id&&b.dataset.u===id)b.setAttribute("aria-current","true");else b.removeAttribute("aria-current")})}
+function openSheet(fn,wide){markParkUnit(fn===vUnitEdit?ED?.id:null);if(!SHEET_OPEN){LASTFOCUS=document.activeElement;SHEET_OPEN=true;if(!(history.state&&history.state.sh))history.pushState({sh:1},"")}sheetFn=fn;$("#sheetIn").innerHTML=W(fn());$("#sheetIn").classList.toggle("wide",!!wide);$("#sheet").classList.toggle("w",!!wide);$("#scrim").hidden=$("#sheet").hidden=false;document.body.classList.add("sheet-open");$("#sheet").scrollTop=0;document.body.classList.toggle("park-open",S.tab==="park"&&!!wide);const sh=$("#sheet");sh.setAttribute("tabindex","-1");sh.focus({preventScroll:true})}
 function refreshSheet(){if(sheetFn&&!$("#sheet").hidden){const y=$("#sheet").scrollTop;$("#sheetIn").innerHTML=W(sheetFn());$("#sheet").scrollTop=y}}
-function closeSheet(keepHist){const popIt=!keepHist&&SHEET_OPEN&&history.state&&history.state.sh;sheetFn=null;ED=null;NE=null;SHEET_OPEN=false;if(LASTFOCUS&&LASTFOCUS.focus&&document.contains(LASTFOCUS))LASTFOCUS.focus({preventScroll:true});$("#scrim").hidden=$("#sheet").hidden=true;document.body.classList.remove("park-open","sheet-open");if(popIt)history.back()}
+function closeSheet(keepHist){markParkUnit(null);const popIt=!keepHist&&SHEET_OPEN&&history.state&&history.state.sh;sheetFn=null;ED=null;NE=null;SHEET_OPEN=false;if(LASTFOCUS&&LASTFOCUS.focus&&document.contains(LASTFOCUS))LASTFOCUS.focus({preventScroll:true});$("#scrim").hidden=$("#sheet").hidden=true;document.body.classList.remove("park-open","sheet-open");if(popIt)history.back()}
 function shrink(file){return new Promise((res,rej)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const k=Math.min(1,640/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);res(c.toDataURL("image/jpeg",.6))};img.onerror=rej;img.src=url})}
 const draft=u=>{const d=svDraft(SD());return d[u]??={}};
 let photoBuf=[];
@@ -2028,18 +2039,18 @@ document.addEventListener("click",async e=>{
   case"later":LATER=true;$("#sr-list").innerHTML=srList();break;
   case"pick":PQ="";openSheet(vPick);setTimeout(()=>{const q=$("#pq");if(q&&matchMedia("(min-width:1000px)").matches)q.focus()},0);break;
   case"gopark":go("#/park");break;
-  case"sec":{const k=b.dataset.k,cur=secOpen(k,k.startsWith("sv:")?false:k==="s:18"?false:k.startsWith("s:")?!/^[1-8]\./.test(k.slice(2)):true);(S.sec??={})[k]=!cur;save();render();break}
+  case"sec":{const k=b.dataset.k,cur=secOpen(k,k.startsWith("sv:")?svOpen(k.slice(3)):k==="s:18"?false:k.startsWith("s:")?!/^[1-8]\./.test(k.slice(2)):true);(S.sec??={})[k]=!cur;save();render();break}
   case"parkfold":openPark[b.dataset.k]=true;render();break;
   case"grprename":{const g=b.dataset.g,nn=(prompt("Новое название раздела «"+g+"» (изменится у всех позиций раздела):",g)||"").trim();if(!nn||nn===g)break;
    const n=S.units.filter(x=>(x.grp||"Прочее")===g);n.forEach(x=>x.grp=nn);logit(null,"Раздел переименован: «"+g+"» → «"+nn+"»","позиций: "+n.length);save();render();refreshSheet();toast("Раздел переименован у "+n.length+" позиций");break}
-  case"umove":{const x=U(u),d=+b.dataset.d;const sib=S.units.filter(y=>!y.off&&y.parent===x.parent&&(y.grp||"")===(x.grp||"")).sort((p,q)=>(p.pos||0)-(q.pos||0)||p.id.localeCompare(q.id));
+  case"umove":{edGrab();const x=U(u),d=+b.dataset.d;const sib=S.units.filter(y=>!y.off&&y.parent===x.parent&&(y.grp||"")===(x.grp||"")).sort((p,q)=>(p.pos||0)-(q.pos||0)||p.id.localeCompare(q.id));
    const i=sib.indexOf(x),j=i+d;if(j<0||j>=sib.length){toast(d<0?"Уже первая в разделе":"Уже последняя в разделе");break}
    const y=sib[j];let a=x.pos||0,c=y.pos||0;if(a===c){c=a+d}x.pos=c;y.pos=a;if(x.pos===y.pos)y.pos+=-d;S.units.sort((p,q)=>(p.pos||0)-(q.pos||0));logit(x.id,"Порядок в разделе изменён: "+uname(x),d<0?"выше":"ниже");save();render();refreshSheet();break}
   case"secopen":openSheet(vSections,true);break;
   case"secmove":{const gs=grpList(secUnits()),i=gs.indexOf(b.dataset.g),j=i+(+b.dataset.d);if(i<0||j<0||j>=gs.length)break;
    [gs[i],gs[j]]=[gs[j],gs[i]];let c=0;gs.forEach(g=>secUnits().filter(x=>(x.grp||"Прочее")===g).sort((p,q)=>(p.pos||0)-(q.pos||0)).forEach(x=>{x.pos=++c}));
    S.units.sort((p,q)=>(p.pos||0)-(q.pos||0));logit(null,"Порядок разделов изменён","«"+b.dataset.g+"» "+(+b.dataset.d<0?"выше":"ниже"));save();render();refreshSheet();break}
-  case"secnew":{const nn=(prompt("Название нового раздела (он появится вместе с первой позицией):","")||"").trim();if(!nn)break;edFrom("");ED.grp=nn;ED0=JSON.stringify({...ED,copy:""});openSheet(vUnitEdit,true);break}
+  case"secnew":{const nn=(prompt("Название нового раздела (он появится вместе с первой позицией):","")||"").trim();if(!nn)break;edFrom("");ED.parent=AGG()?.id||"";ED.grp=nn;ED0=JSON.stringify({...ED,copy:""});openSheet(vUnitEdit,true);break}
   case"auxagg":{svResetAux();break}
   case"auxagg-legacy":{const D=SD();let n=0;brig().filter(x=>x.hours&&!x.agg&&!asAgg(x)&&!isPvo(x)).forEach(x=>{if(ownVal(x,D)!=null){draft(x.id).h=null;n++}});save();render();toast(n?"Вспомогательное: "+n+" поз. снова как агрегат. Проверьте и нажмите «Отправить»":"Всё вспомогательное уже как агрегат — серые цифры уйдут при отправке");break}
   case"cmt":photoBuf=b.dataset.book?[]:[...(draft(u).p||[])];openSheet(()=>vCmt(u,!!b.dataset.book));break;
@@ -2157,14 +2168,14 @@ document.addEventListener("click",async e=>{
   case"logf":LOGF=b.dataset.k;refreshSheet();break;
   case"logfix":{const e=entryById(b.dataset.e);if(!e)break;if(isReadingEntry(e)){closeSheet(true);go(unitHash(e.u,"readings"),true);openReadingEdit(e);break}closeSheet(true);go(unitHash(e.u,"hist"),true);FX=e.id;setTimeout(()=>openSheet(vFix),50);break}
   case"loghist":closeSheet(true);go(unitHash(u,b.dataset.reading?"readings":"hist"),true);break;
-  case"uedit":edFrom(u);openSheet(vUnitEdit,true);break;
+  case"uedit":if(!isGM())break;edFrom(u);openSheet(vUnitEdit,true);break;
   case"addlim":edGrab();ED.limits.push({t:"",v:"",src:""});refreshSheet();break;
   case"dellim":edGrab();ED.limits.splice(+b.dataset.i,1);refreshSheet();break;
   case"addpar":edGrab();ED.params.push(["",""]);refreshSheet();break;
   case"delpar":edGrab();ED.params.splice(+b.dataset.i,1);refreshSheet();break;
   case"usave":{edGrab();const why=$("#e-why").value.trim();if(!ED.name){toast("Нужно наименование");break}
    ED.limits=ED.limits.filter(l=>l.t||l.v);ED.params=ED.params.filter(p=>p[0]||p[1]);
-   if(ED.h0h!==""&&(!/^\d{1,6}$/.test(ED.h0h)||!ED.h0day)){toast("Наработка на начало учёта — целое число м/ч и дата");break}
+   if(!ED.h0h&&ED.h0day||ED.h0h!==""&&(!/^\d{1,6}$/.test(ED.h0h)||!ED.h0day)){toast("Наработка на начало учёта — целое число м/ч и дата");break}
    {const md=madeDate(ED.made);if(ED.start&&md&&ED.start<md&&!confirm("Ввод в эксплуатацию ("+fmt(ED.start)+") раньше выпуска ("+ED.made+"). Так и есть? Сроки от ввода сразу станут просроченными."))break}
    {const u0=ED.id&&U(ED.id);if(!u0||String(u0.h0h??"")!==ED.h0h||String(u0.h0day??"")!==ED.h0day)ED.h0src=""}
    if(!ED.id){const n={...ED,id:"u"+uid(),pos:Math.max(0,...S.units.map(x=>x.pos||0))+1};delete n.copy;const src=ED.copy?U(ED.copy):null;
@@ -2204,7 +2215,8 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.pf==="oil"&&PF){PF.oil=t.checked;pfPaint();return}
  if(t.dataset.pf&&PF&&t.tagName==="SELECT"){PF[t.dataset.pf]=t.value;if(t.dataset.pf==="u"){PF.op="";PF.h="";PF.oil=false}refreshSheet();return}
  if(t.id==="n-cnt"&&NE){nGrab();refreshSheet();return}
- if(t.id==="e-agg"&&ED){edGrab();refreshSheet();return}
+ if(t.id==="e-grp"&&ED&&$("#e-follow")){$("#e-follow").options[0].text=isPvo({grp:t.value})?"Общее время ПВО":ED.parent?"Как у агрегата":"Мастер вводит вручную"}
+ if(["e-agg","e-parent","e-hours"].includes(t.id)&&ED){edGrab();refreshSheet();return}
  if((t.id==="r-now"||t.id==="r-zip")&&RF){rfGrab();refreshSheet();return}
  if(t.id==="c-photo"&&t.files[0]){try{photoBuf.push(await shrink(t.files[0]));$("#c-thumbs").innerHTML=photoBuf.map(p=>`<img src="${p}" alt="">`).join("")}catch(err){toast("Не удалось прочитать фото")}}});
 // «В телефоне: N» — сколько записей ещё не дошло до базы (без связи они ждут в телефоне). Нажатие — отправить и показать список.
@@ -2276,7 +2288,7 @@ function svEntry(u,D,seen=new Set()){
 function svSource(u,D,seen=new Set(),saved=false){if(u.agg)return null;if(u.follow==='zero'||idleU(u)&&D===TODAY)return 0;
  const f=fol(u);if(f)return saved?svSaved(f.id,D):svEntry(f,D,new Set(seen)).h;
  if(isPvo(u)){const d=svDraft(D)[PVO_K];return saved?pvoSaved(D):d?.h!==undefined?(d.h==null||d.h===''?null:svNum(d.h)):pvoSaved(D)}
- const a=AGG();return a?saved?svSaved(a.id,D):svEntry(a,D,new Set(seen)).h:null}
+ const a=u.parent&&U(u.parent);return a?.agg&&!a.off?saved?svSaved(a.id,D):svEntry(a,D,new Set(seen)).h:null}
 function svPending(D){const ids=new Set(S.units.map(u=>u.id));return pendOps().some(o=>ids.has(o.row.unit_id)&&((o.t==='hours'&&o.row.day===D)||(o.t==='book'&&o.row.date===D)||(o.t==='log'&&String(o.row.what||'').includes(fmt(D)))))}
 function svMissing(D){return brig().filter(u=>u.hours&&svSaved(u.id,D)==null&&!svPoint(u,D))}
 function svHasSaved(D){return brig().some(u=>svSaved(u.id,D)!=null||svPoint(u,D))}
@@ -2301,12 +2313,12 @@ function svUnitRow(u,{deep=0,agg=false,ctx='',savedOnly=false}={}){const D=SD(),
  const field=(kind,v)=>ro?`<b class="num">${v??'—'}</b>`:`<input class="${kind==='h'?'hin':'sv-counter'}${svRowDirty(u.id,D)?' draft':''}${x.error?' bad':''}" id="${kind==='h'?'h-':'sc-'}${u.id}" data-u="${u.id}" ${kind==='m'?'data-sv-meter="1"':''} inputmode="numeric" autocomplete="off" value="${esc(kind==='h'?(d.h!=null?d.h:x.h??''):(d.m??x.m??''))}" placeholder="—" aria-label="${esc(u.name+serial)}, ${kind==='h'?'за сутки':'счётчик на '+fmt(D)}" aria-invalid="${!!x.error}">`;
  const c=cmtOf(u.id,D),ph=d.p?.length||(dayCmt(u.id,D)||{}).photos?.length;
  return`<div class="sv-new-row${agg?' sv-main':''}${x.error?' invalid':''}" data-sv-row="${u.id}"><span class="sv-arrow">${agg?`<button class="chev2" data-act="sec" data-k="sv:agg" aria-expanded="${svOpen('agg')}" aria-label="Узлы агрегата">${ic(svOpen('agg')?'chevron-down':'chevron-right')}</button>`:''}</span><div class="sv-name" style="--sv-depth:${deep}">${nm}</div><span class="sv-yesterday"><span class="sv-field-label">Вчера<span>${fmt(addD(D,-1))}</span></span><span class="sv-reading num">${x.base==null?'—':fmtN(x.base)}</span></span><span class="sv-delta"><label class="sv-field-label" for="h-${u.id}">За сутки<span>м/ч</span></label>${field('h',x.h)}</span><span class="sv-today"><label class="sv-field-label" for="sc-${u.id}">Сегодня<span>${fmt(D)}</span></label>${field('m',x.m)}</span><span class="sv-to">${toTxt(toOf([u]))}</span><span class="sv-note">${ro?esc(c):`<button class="sv-note-btn${c||ph?' on':''}" data-act="cmt" data-u="${u.id}" aria-label="Примечание и фото, ${esc(u.name)}">${ph?ic('camera'):''}${esc(c||'+ Примечание')}</button>`}</span>${warning?`<span class="sv-row-message${x.error?' error':''}">${esc(warning)}</span>`:''}</div>`}
-function svView(){const a=AGG(),D=SD(),ro=!(ME&&ME.can.work);if(!a)return `<p class="note">Нет данных по ${SECT==="zbs"?"установке":"агрегату"}.</p>`;
+function svView(){const a=AGG(),D=SD(),ro=!(ME&&ME.can.work);if(!a&&!brig().some(u=>u.hours))return `<p class="note">Нет данных по ${SECT==="zbs"?"установке":"агрегату"}.</p>`;
  const savedOnly=ro||!svDirty(D)&&svHasSaved(D);
- let h=`<div class="svhead"><button class="ic" data-act="day" data-d="-1" aria-label="Предыдущие сутки">${ic('chevron-left')}</button><input class="f sv-day" type="date" id="sv-day" value="${D}" max="${TODAY}" aria-label="Дата сводки"><button class="ic" data-act="day" data-d="1" ${D>=TODAY?'disabled':''} aria-label="Следующие сутки">${ic('chevron-right')}</button>${D<TODAY?`${S.role==="gd"?"":'<span class="st att">прошлые сутки</span>'}<button class="lnk" data-act="day" data-d="0">К сегодня</button>`:''}<span class="grow"></span>${svWell()}</div>`;
- h+=svHot();h+=`<div class="sv-new"><div class="sv-new-row sv-new-head">${svDateHead()}</div>`+svUnitRow(a,{agg:true,savedOnly});
+ let h=`<div class="svhead"><button class="ic" data-act="day" data-d="-1" aria-label="Предыдущие сутки">${ic('chevron-left')}</button><input class="f sv-day" type="date" id="sv-day" value="${D}" max="${TODAY}" aria-label="Дата сводки"><button class="ic" data-act="day" data-d="1" ${D>=TODAY?'disabled':''} aria-label="Следующие сутки">${ic('chevron-right')}</button>${D<TODAY?`${S.role==="gd"?"":'<span class="st att">прошлые сутки</span>'}<button class="lnk" data-act="day" data-d="0">К сегодня</button>`:''}<span class="grow"></span>${a?svWell():''}</div>`;
+ h+=svHot();h+=`<div class="sv-new"><div class="sv-new-row sv-new-head">${svDateHead()}</div>`+(a?svUnitRow(a,{agg:true,savedOnly}):'');
  const R=svRows(D);for(const r of R){if(r.t==='sec')h+=`<button class="sv-section" data-act="sec" data-k="sv:${esc(r.k)}" aria-expanded="${r.open}">${ic(r.open?'chevron-down':'chevron-right')}<b>${esc(r.n)}</b><span class="mt">${esc(r.summ)}</span></button>`;
- else if(r.t==='grp'){h+=`<div class="sv-group"><button class="sv-group-title" data-act="sec" data-k="sv:${r.k}" aria-expanded="${r.open}">${ic(r.open?'chevron-down':'chevron-right')}<b>${esc(r.n)}</b><span class="mt">${r.us.length} поз.</span></button>${r.total&&!ro?`<label class="sv-pvo">Общее время ПВО за сутки<input class="hin" data-u="${PVO_K}" inputmode="numeric" value="${svDraft(D)[PVO_K]?.h??pvoSaved(D)??''}" placeholder="—" aria-label="Общее время ПВО за сутки"></label>`:!ro?`<button class="lnk" data-act="auxagg">Все как агрегат</button>`:''}</div>`}
+ else if(r.t==='grp'){h+=`<div class="sv-group"><button class="sv-group-title" data-act="sec" data-k="sv:${r.k}" aria-expanded="${r.open}">${ic(r.open?'chevron-down':'chevron-right')}<b>${esc(r.n)}</b><span class="mt">${r.us.length} поз.</span></button>${r.total&&!ro?`<label class="sv-pvo">Общее время ПВО за сутки<input class="hin" data-u="${PVO_K}" inputmode="numeric" value="${svDraft(D)[PVO_K]?.h??pvoSaved(D)??''}" placeholder="—" aria-label="Общее время ПВО за сутки"></label>`:!ro&&a&&r.us.some(u=>u.parent===a.id)?`<button class="lnk" data-act="auxagg">Все как агрегат</button>`:''}</div>`}
  else h+=svUnitRow(r.u,{deep:r.deep,ctx:r.ctx,savedOnly})}h+='</div>';
  h+=svEO(D);
  if(ro)return h;
@@ -2320,8 +2332,8 @@ function svInput(t){if(!(ME&&ME.can.work))return;const D=SD(),d=draft(t.dataset.
 function svUpdateFields(active){const D=SD(),savedOnly=!svDirty(D)&&svHasSaved(D);for(const u of brig().filter(u=>u.hours)){const row=document.querySelector('[data-sv-row="'+u.id+'"]');if(!row)continue;const d=svDraft(D)[u.id]||{},x=svShownEntry(u,D,savedOnly);for(const[k,v]of [['h-',d.h!=null?d.h:x.h??''],['sc-',d.m??x.m??'']]){const el=document.getElementById(k+u.id);if(el){if(el!==active)el.value=v;el.classList.toggle('bad',!!x.error);el.classList.toggle('draft',svRowDirty(u.id,D));el.setAttribute('aria-invalid',String(!!x.error))}}
  row.classList.toggle('invalid',!!x.error);let msg=row.querySelector('.sv-row-message');const text=svRowMessage(x,false,savedOnly);if(!msg&&text){msg=document.createElement('span');row.append(msg)}if(msg){msg.className='sv-row-message'+(x.error?' error':'');msg.textContent=text;msg.hidden=!text}}
  const pv=document.querySelector('[data-u="'+PVO_K+'"]');if(pv&&pv!==active)pv.value=svDraft(D)[PVO_K]?.h??pvoSaved(D)??''}
-function svResetAux(){for(const u of brig().filter(x=>x.hours&&!x.agg&&!asAgg(x)&&!isPvo(x))){const d=draft(u.id);d.h=null;delete d.m}save();render();toast('Проверьте значения и нажмите «Загрузить данные»')}
-function svError(u,text){toast(text);S.sec['sv:agg']=true;S.sec['sv:aux']=true;S.sec['sv:pvo']=true;if(u?.grp)S.sec['sv:'+u.grp]=true;render();setTimeout(()=>{const el=document.getElementById('sc-'+u?.id)||document.getElementById('h-'+u?.id);if(el){el.focus();el.scrollIntoView({block:'center'})}},0)}
+function svResetAux(){for(const u of brig().filter(x=>x.parent&&x.parent===AGG()?.id&&x.hours&&!x.agg&&!asAgg(x)&&!isPvo(x))){const d=draft(u.id);d.h=null;delete d.m}save();render();toast('Проверьте значения и нажмите «Загрузить данные»')}
+function svError(u,text){toast(text);S.sec['sv:agg']=true;S.sec['sv:aux']=true;S.sec['sv:independent']=true;S.sec['sv:pvo']=true;if(u?.grp)S.sec['sv:'+u.grp]=true;render();setTimeout(()=>{const el=document.getElementById('sc-'+u?.id)||document.getElementById('h-'+u?.id);if(el){el.focus();el.scrollIntoView({block:'center'})}},0)}
 function svSubmit(allowPartial=false){if(!(ME&&ME.can.work))return;const D=SD();if(!svDirty(D)){if(svPending(D)){flush();toast('Повторяю отправку')}else{const missing=svMissing(D);if(missing.length)svError(missing[0],'Не все позиции заполнены. Введите наработку или счётчик');else toast('Нет новых данных для загрузки')}return}
  const hu=brig().filter(u=>u.hours),entries=hu.map(u=>({u,x:svEntry(u,D),d:svDraft(D)[u.id]||{}}));
  const missing=entries.find(({u,x})=>u.agg&&x.h==null&&x.m==null);if(missing){svError(missing.u,'Введите счётчик или часы агрегата за сутки');return}
