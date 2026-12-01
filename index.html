@@ -117,6 +117,11 @@ body.sheet-open{overflow:hidden}
 .thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .photo-thumb{padding:0;border:0;background:transparent;cursor:zoom-in}
 .photo-thumb img{display:block}
+#sv-eo-reminder{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:24px;border:0;background:var(--bg);color:var(--ink);box-sizing:border-box}
+#sv-eo-reminder[open]{display:grid;place-items:center}
+#sv-eo-reminder .eo-reminder-content{width:min(100%,36rem);text-align:center}
+#sv-eo-reminder .btns{justify-content:center;flex-wrap:wrap}
+#sv-eo{scroll-margin-top:80px}
 #photo-viewer{padding:0;border:0;background:var(--bg);color:var(--ink);max-width:96vw;max-height:96vh}
 #photo-viewer::backdrop{background:rgba(0,0,0,.8)}
 .photo-frame{display:grid;justify-items:end;gap:6px;padding:8px}
@@ -584,6 +589,16 @@ body:has(.sv-new) #view{padding-bottom:150px}
  <div class="err" id="lgErr" role="alert"></div><button class="btn wide" id="lgB">Войти</button>
  <p class="note">Нет доступа или забыли пароль — к администратору.</p></form></div>
 <div class="toast" id="toast" role="status" hidden></div>
+<dialog id="sv-eo-reminder" aria-labelledby="sv-eo-title" aria-describedby="sv-eo-count">
+ <div class="eo-reminder-content">
+  <h2 id="sv-eo-title">Остались неотмеченные ЕО</h2>
+  <p id="sv-eo-count"></p>
+  <div class="btns">
+   <button type="button" class="btn" data-act="sv-eo-open" autofocus>Перейти к ЕО</button>
+   <button type="button" class="btn sec2" id="sv-eo-continue" data-act="sv-eo-continue"></button>
+  </div>
+ </div>
+</dialog>
 <dialog id="photo-viewer" aria-label="Просмотр фотографии"><div class="photo-frame">
  <button type="button" class="btn sec2" data-act="photo-close" autofocus>Закрыть фото</button>
  <img id="photo-full" alt="Фотография из записи">
@@ -1319,19 +1334,25 @@ function svHot(){const n=srCount(),a=AGG();if(!a)return"";
  const parts=[stop,n?`<b class="critw">Горит: ${n}</b>`:"",to,stale].filter(Boolean);if(!parts.length)return"";
  return`<div class="box hotl"><span class="grow">${parts.join(" · ")}</span><button class="lnk" data-tab="sroki">Сроки ТО ›</button></div>`}
 const eoDue=()=>alive().flatMap(u=>lines(u.id).filter(r=>r.eo&&r.eff!=null&&r.eff<1));
-function svEO(D){if(D!==TODAY||!(ME&&ME.can.work))return"";   // ГД и просмотр ЕО не видят — это дело мастера
- const due=eoDue(),done=S.book.filter(e=>e.date===D&&shownRec(e)&&e.text===EO_TXT&&U(e.u));
- const shifts=SECT==="zbs"?alive().flatMap(u=>u.norms.filter(n=>!n.off&&n.cnt==="daily"&&["zj30-shift","zj30-drum-lube"].includes(n.id)).map(n=>{
+function svEOState(D){
+ const done=S.book.filter(e=>e.date===D&&shownRec(e)&&routineEO(e)&&U(e.u));
+ const due=D===TODAY?eoDue().filter(r=>!done.some(e=>e.u===r.u&&e.n===r.n.id)):[];
+ const shifts=D===TODAY&&SECT==="zbs"?alive().flatMap(u=>u.norms.filter(n=>!n.off&&n.cnt==="daily"&&["zj30-shift","zj30-drum-lube"].includes(n.id)).map(n=>{
   const run=openRuns().find(r=>r.u===u.id&&r.n===n.id);
   const closed=!run&&live(u.id).some(e=>e.n===n.id&&e.date===D&&shownRec(e)&&!scheduled(e));
   return{u,n,run,closed};
  })):[];
- const shiftDone=shifts.filter(s=>s.closed).length,pending=due.length+shifts.length-shiftDone,finished=done.length+shiftDone;
- if(!pending&&!finished)return"";const o=svOpen("eo"),can=ME&&ME.can.work;
- let h=`<div class="box rows eo"><button class="row" data-act="sec" data-k="sv:eo" aria-expanded="${o}"><span class="grow"><span class="nm">ЕО сегодня: ${pending?"отметить "+pending:"всё отмечено"}</span>${finished?`<span class="mt"> · сделано ${finished}</span>`:""}</span>${ic(o?"chevron-up":"chevron-down")}</button>`;
- if(o){h+=due.sort(byEff).map(r=>`<div class="row"><span class="grow"><span class="nm">${esc(eoName(r.label))}</span><span class="mt" style="display:block">${esc(U(r.u).name)}${r.lvl==="past"?` · <span class="amb">пропущено ${Math.max(1,-Math.floor(r.eff))} сут</span>`:""}</span></span>${can?`<button class="btn sec2 sm" data-act="eodo" data-u="${r.u}" data-n="${r.n.id}">Сделано</button>`:""}</div>`).join("");
+ const shiftDone=shifts.filter(s=>s.closed).length;
+ return {due,done,shifts,pending:due.length+shifts.length-shiftDone,finished:done.length+shiftDone}}
+function svEO(D){
+ if(!(ME&&ME.can.work))return "";
+ const {due,done,shifts,pending,finished}=svEOState(D);
+ if(!pending&&!finished)return "";
+ const o=svOpen("eo");
+ let h=`<div class="box rows eo" id="sv-eo"><button class="row" data-act="sec" data-k="sv:eo" aria-expanded="${o}"><span class="grow"><span class="nm">ЕО ${D===TODAY?"сегодня":"за "+fmt(D)}: ${pending?"отметить "+pending:D===TODAY?"всё отмечено":"выполненные"}</span>${finished?`<span class="mt"> · сделано ${finished}</span>`:""}</span>${ic(o?"chevron-up":"chevron-down")}</button>`;
+ if(o){h+=due.sort(byEff).map(r=>`<div class="row"><span class="grow"><span class="nm">${esc(eoName(r.label))}</span><span class="mt" style="display:block">${esc(U(r.u).name)}${r.lvl==="past"?` · <span class="amb">пропущено ${Math.max(1,-Math.floor(r.eff))} сут</span>`:""}</span></span><button class="btn sec2 sm" data-act="eodo" data-u="${r.u}" data-n="${r.n.id}">Сделано</button></div>`).join("");
   h+=shifts.map(({u,n,run,closed})=>`<div class="row"><span class="grow"><span class="nm">${esc(eoName(n.name))}</span><span class="mt" style="display:block">${esc(u.name)}${closed?" · сделано":""}</span></span>${run?`<button class="btn sec2 sm" data-act="run" data-r="${run.id}">Продолжить</button>`:`<button class="btn ${closed?"sec2 ":""}sm" data-act="runnew" data-u="${u.id}" data-n="${n.id}">${closed?"Новая смена":"Начать"}</button>`}</div>`).join("");
-  h+=done.map(e=>`<div class="row"><span class="grow"><span class="nm mt">✓ ${esc(e.kind)}</span><span class="mt" style="display:block">${esc(U(e.u).name)}</span></span>${can?`<button class="lnk" data-act="eoundo" data-e="${e.id}">отменить</button>`:""}</div>`).join("")}
+  h+=done.map(e=>`<div class="row"><span class="grow"><span class="nm mt">✓ ${esc(eoName(e.kind))}</span><span class="mt" style="display:block">${esc(U(e.u).name)}</span></span>${D===TODAY&&e.text===EO_TXT?`<button class="lnk" data-act="eoundo" data-e="${e.id}">отменить</button>`:""}</div>`).join("")}
  return h+`</div>`}
 function vSvodka(){return svView()}
 
@@ -1434,7 +1455,7 @@ function vWork(){
 const jt=(cols,rows,cls)=>`<div class="box jtw"><table class="jt ${cls||""}"><thead><tr>${cols.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 function wkList(){
  const q=WQ.trim().toLowerCase();
- const ev=S.book.filter(e=>U(e.u)&&shownRec(e)&&e.kind!=="Комментарий"&&e.kind!=="Ждёт ЗИП"&&!(e.kind==="Ремонт"&&S.repairs.some(r=>r.u===e.u&&r.opened===e.date&&(r.desc===e.text||!r.closed)))&&hitAll(q,[uname(U(e.u)),e.kind,e.text,e.by,personName(e.by),partsText(e)]))
+ const ev=S.book.filter(e=>U(e.u)&&shownRec(e)&&!routineEO(e)&&e.kind!=="Комментарий"&&e.kind!=="Ждёт ЗИП"&&!(e.kind==="Ремонт"&&S.repairs.some(r=>r.u===e.u&&r.opened===e.date&&(r.desc===e.text||!r.closed)))&&hitAll(q,[uname(U(e.u)),e.kind,e.text,e.by,personName(e.by),partsText(e)]))
   .sort((a,b)=>b.date.localeCompare(a.date)).slice(0,300);
  if(!ev.length)return`<p class="note">${q?"Ничего не найдено по «"+esc(WQ)+"».":"Записей о работах пока нет."+(ME?.can.work?" Записать ТО или ремонт можно кнопкой выше.":"")}</p>`;
  if(WIDE())return`<div class="box jtw"><table class="jt hist"><colgroup><col class="c-d"><col class="c-u"><col><col class="c-h"><col class="c-w"></colgroup><thead><tr><th>Дата</th><th>Оборудование</th><th>Операция</th><th>Наработка</th><th>Кто</th></tr></thead><tbody>${ev.map(e=>{const u=U(e.u);
@@ -1461,7 +1482,7 @@ function vUnit(id,sub){
  // ТО агрегата, которое закрыло ТО этого узла (ДВС, КПП) — видно и в его истории, без правки отсюда (13.11)
  const ag=AGG(),aIds=ag&&u.parent===ag.id?[...new Set(u.norms.filter(n=>!n.off).flatMap(n=>aggIds(u,n)))]:[];
  const viaAgg=aIds.length?S.book.filter(e=>e.u===ag.id&&aIds.includes(e.n)&&shownRec(e)).map(e=>({...e,_via:true})):[];
- const evAll=S.book.filter(e=>e.u===id).sort((a,b)=>b.date.localeCompare(a.date)),notes=evAll.filter(e=>shownRec(e)&&e.kind==="Комментарий"&&(commentSummary(e.text)||e.photos?.length||e.parts?.length)),ev=[...evAll.filter(e=>shownRec(e)&&e.kind!=="Комментарий"),...viaAgg].sort((a,b)=>b.date.localeCompare(a.date)),evHid=evAll.filter(e=>!shownRec(e));
+ const evAll=S.book.filter(e=>e.u===id).sort((a,b)=>b.date.localeCompare(a.date)),notes=evAll.filter(e=>shownRec(e)&&e.kind==="Комментарий"&&(commentSummary(e.text)||e.photos?.length||e.parts?.length)),ev=[...evAll.filter(e=>shownRec(e)&&!routineEO(e)&&e.kind!=="Комментарий"),...viaAgg].sort((a,b)=>b.date.localeCompare(a.date)),evHid=evAll.filter(e=>!shownRec(e));
  let h=`${info?`<p class="note uinfo">${esc(info)}</p>`:""}
  <div class="kv">${u.hours?`${u.h0h!==""?`<div><span class="mt">Наработка всего</span><b class="num">${fmtN(total(id))}<span class="u">м/ч</span></b></div>`:`<div><span class="mt">Наработка на сайте</span><b class="num">${first?fmtN(total(id)):"—"}<span class="u">м/ч</span></b><span class="mt">${first?"":"ещё не вносилась"}</span></div>`}<div><span class="mt">За 7 суток</span><b class="num">${fmtN(w7)}<span class="u">м/ч</span></b></div>`:""}
  <div><span class="mt">Состояние</span><b>${u.off?"Списано":s.s==="work"?"В работе":s.s==="zip"?"Ждёт ЗИП":s.s==="fail"?"Отказ":"В ремонте"}</b><span class="mt">${u.off?fmt(u.off.date):s.s!=="work"?"с "+fmt(s.since):""}</span></div></div>`;
@@ -1519,7 +1540,7 @@ function parseHash(){const h=location.hash.replace(/^#\/?/,"").split("/").map(de
  if(h[0]==="to"&&h[1])return{p:"to",id:h[1]};
  if(h[0]==="rep"&&h[1])return{p:"rep",id:h[1]};
  if(VIEWS[h[0]])return{tab:h[0]};return null}
-function applyRoute(){const r=parseHash();if(svShouldWarn()&&!SV_ALLOW&&r?.tab!=="svodka"){history.replaceState(history.state,"","#/svodka");svAsk(()=>go(r?.p?"#/"+r.p+"/"+encodeURIComponent(r.id):"#/"+(r?.tab||"svodka")));return}if(SHEET_OPEN)closeSheet(true);
+function applyRoute(guard=true){const r=parseHash();if(guard&&svShouldWarn()&&!SV_ALLOW&&r?.tab!=="svodka"){history.replaceState(history.state,"","#/svodka");svAsk(()=>{const h=r?.p?"#/"+r.p+"/"+encodeURIComponent(r.id)+(r.p==="u"&&r.sub!== "sroki"?"/"+r.sub:""):"#/"+(r?.tab||"svodka");go(h)});return}if(SHEET_OPEN)closeSheet(true);
  // ссылка на единицу (наряд, ремонт) другого раздела — переключить раздел, а не показать пустую страницу
  if(r&&r.p&&R&&R.units){const uid=r.p==="u"?r.id:r.p==="to"?((R.runs||[]).find(x=>x.id===r.id)||{}).unit_id:((R.repairs||[]).find(x=>x.id===r.id)||{}).unit_id;
   const x=uid&&!U(uid)&&R.units.find(y=>y.id===uid);if(x&&SECTS[x.sect||"krs"]&&(x.sect||"krs")!==SECT){SECT=x.sect||"krs";rebuild();save()}}
@@ -1528,7 +1549,7 @@ function applyRoute(){const r=parseHash();if(svShouldWarn()&&!SV_ALLOW&&r?.tab!=
 function go(h,replace){if(svShouldWarn()&&!SV_ALLOW&&h!=="#/svodka"){svAsk(()=>go(h,replace));return}NAVD=true;if(location.hash===h)return applyRoute();if(replace)location.replace(h);else location.hash=h}
 const unitHash=(id,sub)=>"#/u/"+encodeURIComponent(id)+(sub&&sub!=="sroki"?"/"+sub:"");
 function back(){if(NAVD&&history.length>1)history.back();else go("#/"+S.tab)}
-function routeBoot(){if(parseHash())applyRoute();else history.replaceState(history.state,"","#/"+S.tab)}
+function routeBoot(){if(parseHash())applyRoute(false);else history.replaceState(history.state,"","#/"+S.tab)}
 addEventListener("hashchange",()=>{if(BOOTED)applyRoute()});
 // Перерисовать то, что сейчас открыто (окно или страница), не сбивая прокрутку
 function refresh(){if(!$("#sheet").hidden)refreshSheet();else if(ROUTE){const y=scrollY;render();scrollTo(0,y)}}
@@ -1558,6 +1579,7 @@ const recWho=e=>{const r=recBy(e),name=hiddenAuthor(r)||scheduled(e)?"":byName(r
 const reportWorkText=/^(?:ТО и ППР \(по рапорту\)\. )?Дата последнего ТО и ППР — по столбцу рапорта \(суточный рапорт механика [\d.]+\); что делали, в рапорте не сказано\.?$/;
 const commentSummary=text=>String(text??"").split(/\r?\n/).filter(line=>!/^Осмотр[.!]?$/iu.test(line.trim())).join("\n").trim();
 const isShiftInspection=e=>e.n==="eo"&&/^Ежесменный осмотр(?:\s|$)/iu.test(e.kind);
+const routineEO=e=>e.text===EO_TXT||isShiftInspection(e)&&!e.parts?.length&&!e.photos?.length&&!commentSummary(txtNoH(e));
 const workKind=e=>isShiftInspection(e)?("ЕО — "+e.kind[0].toLowerCase()+e.kind.slice(1)):importLabel(recBy(e))&&(e.kind==="ТО и ППР (по рапорту)"||(e.kind==="Другая работа"&&reportWorkText.test(e.text||"")))?"ТО и ППР":e.kind;
 
 function workSummary(e){
@@ -2433,7 +2455,7 @@ function svUpdateFields(active){const D=SD(),savedOnly=!svDirty(D)&&svHasSaved(D
  const pv=document.querySelector('[data-u="'+PVO_K+'"]');if(pv&&pv!==active)pv.value=svDraft(D)[PVO_K]?.h??pvoSaved(D)??''}
 function svResetAux(){for(const u of brig().filter(x=>x.hours&&!x.agg&&!asAgg(x)&&!isPvo(x)&&hoursSource(x)==="aggregate"&&hoursAggregate(x)===AGG())){const d=draft(u.id);d.h=null;delete d.m}save();render();toast('Проверьте значения и нажмите «Загрузить данные»')}
 function svError(u,text){toast(text);S.sec['sv:agg']=true;S.sec['sv:aux']=true;S.sec['sv:independent']=true;S.sec['sv:pvo']=true;if(u?.grp)S.sec['sv:'+u.grp]=true;render();setTimeout(()=>{const el=document.getElementById('sc-'+u?.id)||document.getElementById('h-'+u?.id);if(el){el.focus();el.scrollIntoView({block:'center'})}},0)}
-function svSubmit(allowPartial=false){if(!(ME&&ME.can.work))return;const D=SD();if(!svDirty(D)){if(svPending(D)){flush();toast('Повторяю отправку')}else{const missing=svMissing(D);if(missing.length)svError(missing[0],'Не все позиции заполнены. Введите наработку или счётчик');else toast('Нет новых данных для загрузки')}return}
+function svSubmit(allowPartial=false,allowMissingEO=false){if(!(ME&&ME.can.work))return;const D=SD();if(!svDirty(D)){if(svPending(D)){flush();toast('Повторяю отправку')}else{const missing=svMissing(D);if(missing.length)svError(missing[0],'Не все позиции заполнены. Введите наработку или счётчик');else toast('Нет новых данных для загрузки')}return}
  const hu=brig().filter(u=>u.hours),entries=hu.map(u=>({u,x:svEntry(u,D),d:svDraft(D)[u.id]||{}}));
  const missing=entries.find(({u,x})=>u.agg&&x.h==null&&x.m==null);if(missing){svError(missing.u,'Введите счётчик или часы агрегата за сутки');return}
  const err=entries.find(({x})=>x.error);if(err){svError(err.u,err.x.error);return}
@@ -2443,6 +2465,7 @@ function svSubmit(allowPartial=false){if(!(ME&&ME.can.work))return;const D=SD();
  const next=meterRecords(u.id).filter(e=>e.date>D).sort((a,b)=>a.date.localeCompare(b.date))[0];if(next&&x.m!=null&&x.m>next.hours_at){svError(u,'Показание больше следующей ведомости от '+fmt(next.date));return}}
  const incomplete=entries.filter(({x})=>x.h==null&&x.m==null);
  if(incomplete.length&&!allowPartial){SV_PARTIAL={key:svKey(D),count:incomplete.length};openSheet(vSvPartial);return}
+ if(!allowMissingEO&&D===TODAY&&svRemindEO("Загрузить без отметок ЕО",()=>svSubmit(allowPartial,true)))return;
  const changes=[],prior=[];let count=0;
  for(const {u,x,d}of entries){const hours=S.hours[u.id]??={},old=hours[D];if(x.h!=null){if(old!==x.h){prior.push(u.name+': '+(old??'—'));changes.push(u.name+': '+x.h);count++}hours[D]=x.h}
  else if(x.explicit&&old!=null){delete hours[D];count++}
@@ -2451,13 +2474,42 @@ function svSubmit(allowPartial=false){if(!(ME&&ME.can.work))return;const D=SD();
  if(prior.length)logit(AGG()?.id,'Загружена сводка за '+fmt(D),'',prior.slice(0,15).join('; '),changes.slice(0,15).join('; '));
  delete S.draft[svKey(D)];save();render();toast(SANDBOX()?'Сводка сохранена в песочнице':count?'Данные сохранены в телефоне и отправляются':'Изменений нет');svPaintFooter()}
 let SV_ALLOW=false,SV_PENDING=null;
-const svShouldWarn=()=>!!BOOTED&&!ROUTE&&S.tab==='svodka'&&svDirty();
+let SV_EO_NEXT=null;
+const svNeedsEOReminder=()=>SD()===TODAY&&svDirty()&&svEOState(SD()).pending>0;
+const svShouldWarn=()=>!!BOOTED&&!ROUTE&&S.tab==='svodka'&&!!ME?.can.work&&svDirty();
+function svRemindEO(label,next){
+ const {pending}=svEOState(SD());if(!pending)return false;
+ const dialog=$('#sv-eo-reminder');if(dialog.open)return true;
+ SV_EO_NEXT=next;
+ $('#sv-eo-count').textContent='Осталось отметить '+pending+' из списка ЕО за '+fmt(SD())+'. Отметьте выполненные операции.';
+ $('#sv-eo-continue').textContent=label;
+ dialog.showModal();
+ return true
+}
+function svShowEO(){
+ S.sec['sv:eo']=true;saveUi();render();
+ const header=$('#sv-eo button');
+ header?.focus({preventScroll:true});header?.scrollIntoView({block:'start'})
+}
 let SV_PARTIAL=null;
 function vSvPartial(){return `<div class="shead"><h2>Не все позиции заполнены</h2></div><p class="note">Нет наработки или показания по ${SV_PARTIAL.count} позициям. Загрузить только заполненное? Остальные данные не изменятся.</p><div class="btns"><button class="btn" data-act="sv-partial-stay">Вернуться к заполнению</button><button class="btn sec2" data-act="sv-partial-send">Загрузить заполненное</button></div>`}
 function vSvLeave(){const sent=brig().some(u=>svSaved(u.id,SD())!=null||svPoint(u,SD()));return`<div class="shead"><h2>${sent?'Есть несохранённые изменения':'Вы не отправили сводку'}</h2></div><p class="note">${SECTS[SECT].t} · ${fmt(SD())}. ${sent?'Ранее загруженные значения сохранены. Новые изменения остались в черновике и пока не отправлены.':'Введённые данные остались в черновике. Другие сотрудники их пока не видят.'}</p><div class="btns"><button class="btn" data-act="sv-stay">Вернуться к сводке</button><button class="btn sec2" data-act="sv-leave">Уйти, сохранив черновик</button></div>`}
-function svAsk(fn){if(SV_ALLOW||!svShouldWarn()){fn();return}SV_PENDING=fn;openSheet(vSvLeave);setTimeout(()=>document.querySelector('[data-act="sv-stay"]')?.focus(),0)}
+function svAsk(fn,skipEO=false){
+ if(SV_ALLOW||!svShouldWarn()){fn();return}
+ if(!skipEO&&svNeedsEOReminder()&&svRemindEO("Уйти без отметок ЕО",()=>svAsk(fn,true)))return;
+ if(!svDirty()){svExecute(fn);return}
+ SV_PENDING=fn;openSheet(vSvLeave);setTimeout(()=>document.querySelector('[data-act="sv-stay"]')?.focus(),0)}
 function svExecute(fn){SV_ALLOW=true;try{fn()}finally{setTimeout(()=>SV_ALLOW=false,100)}}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const act=b.dataset.act;
+ if(act==='sv-eo-open'||act==='sv-eo-continue'){
+  e.preventDefault();e.stopImmediatePropagation();
+  const next=SV_EO_NEXT;SV_EO_NEXT=null;$('#sv-eo-reminder').close();
+  if(act==='sv-eo-open')svShowEO();else next?.();
+  return
+ }
+ if(!SV_ALLOW&&['run','runnew'].includes(act)&&b.closest('#sv-eo')){
+  e.preventDefault();e.stopImmediatePropagation();svExecute(()=>b.click());return
+ }
  if(act==='sv-partial-stay'||act==='sv-partial-send'){e.preventDefault();e.stopImmediatePropagation();const key=SV_PARTIAL?.key;SV_PARTIAL=null;closeSheet(true);if(history.state?.sh)history.replaceState(null,'');if(act==='sv-partial-send'&&key===svKey(SD()))svSubmit(true);return}
  if(act==='sv-export'){e.preventDefault();e.stopImmediatePropagation();svExport();return}
  if(act==='sv-stay'||act==='sv-leave'){e.preventDefault();e.stopImmediatePropagation();const fn=SV_PENDING;SV_PENDING=null;closeSheet(true);if(history.state?.sh)history.replaceState(null,'');if(act==='sv-leave'&&fn)svExecute(fn);return}
