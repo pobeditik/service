@@ -730,7 +730,7 @@ function readingDomainIds(events,seeds){const ids=new Set(seeds||events.filter(e
 function localDT(ts) { return ts ? MSK(ts) : { date: null, time: "" }; }   // по Москве
 // Наработка на начало учёта (units.h0, 27.10): столбец появляется в базе после скрипта ведомости наработки (supabase/tools/narabotka_*.sql) —
 // пока его нет, сайт его не пишет, иначе база отклонит правку карточки.
-let H0COL = false;
+let H0COL = false, HSCOL = false;
 /* Раздел (08.11.2026): КРС и ЗБС в одной базе, у единицы — units.sect. Экран видит только единицы выбранного раздела
    и всё, что к ним относится, — остальной код сайта (сроки, сводка, работы, график, отказы, парк) работает как раньше.
    Столбца sect в живой базе нет, пока не запущен supabase/tools/add_zbs.sql: тогда всё — КРС, раздел ЗБС пуст. */
@@ -744,14 +744,14 @@ function inSect(R) {
     log: R.log.filter(l => !l.unit_id || ids.has(l.unit_id)), well: R.well.filter(w => (w.id ?? 1) === wellId()) };
 }
 function fromRows(R0, pendingIds) {
-  H0COL = R0.units.some(u => "h0" in u); SECTCOL = R0.units.some(u => "sect" in u); FOLCOL = R0.units.some(u => "follow" in u); WFCOL = (R0.well || []).some(w => "field" in w);
+  H0COL = R0.units.some(u => "h0" in u); HSCOL = R0.units.some(u => "hours_source" in u); SECTCOL = R0.units.some(u => "sect" in u); FOLCOL = R0.units.some(u => "follow" in u); WFCOL = (R0.well || []).some(w => "field" in w);
   const R = inSect(R0);
   const ref = k => (R.refs.find(r => r.key === k) || {}).data;
   CHECK = ref("checklists") || {}; LUBE = ref("lube") || { items: [], hydro: { conflict: "" } };
   const fixed = new Set(R.book.filter(b => b.fixes).map(b => b.fixes));
   const units = [...R.units].sort((a, b) => a.pos - b.pos || a.id.localeCompare(b.id)).map(u => ({
     id: u.id, sect: sectOf(u), pos: u.pos, name: u.name, type: u.type || "", sn: u.sn || "", made: u.made || "", maker: u.maker || "",
-    start: u.start || "", doc: u.doc || "", grp: u.grp || "", parent: u.parent || "", agg: !!u.agg, hours: !!u.hours, follow: u.follow || "",
+    start: u.start || "", doc: u.doc || "", grp: u.grp || "", parent: u.parent || "", agg: !!u.agg, hours: !!u.hours, follow: u.follow || "", hoursSource: u.hours_source || "",
     note: u.note || "", params: u.params || [], limits: u.limits || [], off: u.off || null,
     h0h: u.h0 && u.h0.h != null ? String(u.h0.h) : "", h0day: (u.h0 && u.h0.day) || "", h0src: (u.h0 && u.h0.src) || "",
     norms: R.norms.filter(n => n.unit_id === u.id).map(n => ({ ...n.data, id: n.id, v: n.v, since: n.since, ...(n.off ? { off: true } : {}) }))
@@ -786,7 +786,8 @@ function toRows(S) {
     r.units.push({ id: u.id, pos: u.pos || 0, name: u.name, type: u.type || "", sn: u.sn || "", made: u.made || "", maker: u.maker || "",
       start: u.start || null, doc: u.doc || "", grp: u.grp || "", parent: u.parent || null, agg: !!u.agg, hours: !!u.hours,
       note: u.note || "", params: u.params || [], limits: u.limits || [], off: u.off || null,
-      ...(SECTCOL ? { sect: u.sect || SECT } : {}), ...(FOLCOL ? { follow: u.follow || null } : {}),
+      ...(SECTCOL ? { sect: u.sect || SECT } : {}), ...(FOLCOL || SANDBOX() ? { follow: u.follow || null } : {}),
+      ...(HSCOL || SANDBOX() ? { hours_source: u.hoursSource || null } : {}),
       ...(H0COL ? { h0: u.h0h !== "" && u.h0h != null ? { h: +u.h0h, day: u.h0day || null, src: u.h0src || "" } : null } : {}) });
     u.norms.forEach(n => r.norms.push({ unit_id: u.id, id: n.id, data: normData(n), off: !!n.off }));
   });
@@ -1227,15 +1228,28 @@ const hval=(u,D)=>{const d=svDraft(D)[u],s=(S.hours[u]||{})[D];return d&&d.h!==u
 const isPvo=u=>/ПВО/i.test(u.grp||"");
 const PVO_K="__pvo";
 const svSaved=(id,D)=>(S.hours[id]||{})[D]??null;
-function pvoSaved(D){const c=new Map();brig().filter(u=>u.hours&&isPvo(u)).forEach(u=>{const v=svSaved(u.id,D);if(v!=null)c.set(v,(c.get(v)||0)+1)});let b=null,n=0;c.forEach((k,v)=>{if(k>n){n=k;b=v}});return b}
+function pvoSaved(D){const c=new Map();brig().filter(u=>u.hours&&hoursSource(u)==="pvo").forEach(u=>{const v=svSaved(u.id,D);if(v!=null)c.set(v,(c.get(v)||0)+1)});let b=null,n=0;c.forEach((k,v)=>{if(k>n){n=k;b=v}});return b}
 function pvoVal(D){const d=svDraft(D)[PVO_K];return d&&d.h!==undefined?d.h:pvoSaved(D)}
 // В ремонте или ждёт ЗИП — не работает: по умолчанию 0 ч, а не часы агрегата (своя цифра — если работала)
 const idleU=u=>{const s=unitState(u.id).s;return s==="repair"||s==="zip"};
 /* «Часы — как» (units.follow, 10.11): по умолчанию позиция берёт часы не агрегата, а своей ведущей единицы —
    АКПП = свой двигатель, буровой насос = свой двигатель (ЗБС, «Наработка ДВС»). Правит главный механик в карточке. */
-const fol=u=>{if(!u.follow||u.agg)return null;const f=U(u.follow);return f&&!f.off&&f.hours&&f.id!==u.id?f:null};
-const srcSaved=(u,D,k=0)=>{const a=AGG(),f=k<4&&fol(u);return u.follow==="zero"||idleU(u)&&D===TODAY?0:f?svSaved(f.id,D):isPvo(u)?pvoSaved(D):(a?svSaved(a.id,D):null)};
-const srcVal=(u,D,k=0)=>{const a=AGG(),f=k<4&&fol(u);return u.follow==="zero"||idleU(u)&&D===TODAY?0:f?(f.agg?hval(f.id,D):(ownVal(f,D)??srcVal(f,D,k+1))):isPvo(u)?pvoVal(D):(a?hval(a.id,D):null)};
+const legacyHoursSource=u=>isPvo(u)?"pvo":u.parent?"aggregate":"manual";
+const hoursSource=u=>u.follow==="zero"?"manual":u.hoursSource||(u.follow?"unit":legacyHoursSource(u));
+const trackedSource=u=>!!u&&!u.off&&u.hours&&(u===AGG()||!u.agg&&(!u.parent||u.parent===AGG()?.id));
+const fol=u=>{const f=U(u.follow);return !u.agg&&f?.id!==u.id&&trackedSource(f)?f:null};
+const hoursAggregate=u=>{
+ const a=u.parent?U(u.parent):AGG();
+ return a?.agg&&trackedSource(a)?a:null;
+};
+const srcSaved=(u,D)=>{if(idleU(u)&&D===TODAY)return 0;
+ const mode=hoursSource(u),source=mode==="unit"?fol(u):mode==="aggregate"?hoursAggregate(u):null;
+ return source?svSaved(source.id,D):mode==="pvo"?pvoSaved(D):null};
+const srcVal=(u,D,k=0)=>{if(idleU(u)&&D===TODAY)return 0;
+ const mode=hoursSource(u);
+ if(mode==="pvo")return pvoVal(D);
+ const f=mode==="unit"?fol(u):mode==="aggregate"?hoursAggregate(u):null;
+ return !f||k>=S.units.length?null:f.agg?hval(f.id,D):ownVal(f,D)??srcVal(f,D,k+1)};
 // своя цифра позиции; null — следует за агрегатом (у ПВО — за общим временем ПВО)
 function ownVal(u,D){const d=svDraft(D)[u.id];if(d&&d.h!==undefined)return d.h;const s=svSaved(u.id,D);return s!=null&&s!==srcSaved(u,D)?s:null}
 const effVal=(u,D)=>u.agg?hval(u.id,D):(ownVal(u,D)??srcVal(u,D));
@@ -1257,7 +1271,7 @@ function svRows(D){const hu=brig().filter(u=>u.hours&&!u.agg),nodes=hu.filter(as
   (o?us:us.filter(spec)).forEach(u=>R.push({t:"item",u,deep:1}))};
  grp("aux","Вспомогательное оборудование",aux.filter(u=>u.parent),false);
  grp("independent","Самостоятельное оборудование",aux.filter(u=>!u.parent),false);
- grp("pvo",(pvo[0]&&pvo[0].grp||"ПВО").replace(/^\d+\.\s*/,""),pvo,true);
+ grp("pvo",(pvo[0]&&pvo[0].grp||"ПВО").replace(/^\d+\.\s*/,""),pvo,pvo.some(u=>hoursSource(u)==="pvo"));
  return R}
 const stTxt=u=>{const s=unitState(u.id).s;return s==="zip"?"ждёт ЗИП":s==="fail"?"отказ":s==="repair"?"в ремонте":""};
 // Что не отправлено — перечень (вместо «Изменено N»)
@@ -1267,7 +1281,7 @@ function svChanges(D){const a=AGG(),hu=brig().filter(u=>u.hours),d=svDraft(D),p=
  hu.forEach(u=>{const x=d[u.id];if(x&&x.c!==undefined&&x.c.trim()!==((dayCmt(u.id,D)||{}).text||""))nc++;if(u.agg)return;if(x&&x.h!==undefined&&x.h!==(svSaved(u.id,D)===srcSaved(u,D)?null:svSaved(u.id,D)))p.push(u.name.toLowerCase()+" "+(x.h??(fol(u)?"как "+fol(u).name.toLowerCase():"как агрегат")))});
  if(nc)p.push("замечаний: "+nc);return p}
 function svFoot(D){const p=svChanges(D),a=AGG(),sent=brig().some(u=>u.hours&&svSaved(u.id,D)!=null),pend=pendOps().some(o=>o.t==="hours"&&o.row.day===D);
- const pvoNeed=brig().some(u=>u.hours&&isPvo(u))&&pvoVal(D)==null&&a&&hval(a.id,D)!=null;
+ const pvoNeed=brig().some(u=>u.hours&&hoursSource(u)==="pvo")&&pvoVal(D)==null&&a&&hval(a.id,D)!=null;
  let btn,dis=false,txt;
  if(a&&hval(a.id,D)==null&&sent){btn="Стереть сводку за "+fmt(D);txt="Часы агрегата стёрты — по кнопке сотрутся все цифры за эти сутки (прежние — в журнале изменений)."}
  else if(a&&hval(a.id,D)==null){btn="Впишите часы агрегата";dis=true;txt="Остальное подставится само."}
@@ -1890,13 +1904,45 @@ function vPark(){
  return h+"</div>";
 }
 let ED=null; // черновик карточки единицы
-function edFrom(id){editReason="";const u=id?U(id):null;ED=u?clone(u):{id:"",name:"",type:"",sn:"",made:"",maker:"",start:"",doc:"",grp:"",parent:"",h0h:"",h0day:"",follow:"",agg:false,hours:false,params:[],limits:[],norms:[],note:""};ED.copy="";ED0=JSON.stringify({...ED,copy:""});}
+function edFrom(id){editReason="";const u=id?U(id):null;ED=u?clone(u):{id:"",name:"",type:"",sn:"",made:"",maker:"",start:"",doc:"",grp:"",parent:"",h0h:"",h0day:"",hoursSource:"",follow:"",agg:false,hours:false,params:[],limits:[],norms:[],note:""};ED.copy="";ED0=JSON.stringify({...ED,copy:""});}
 let ED0="",NE0="",editReason="";
 function edBack(id){if(!ED||ED.id!==id)edFrom(id)}
 function edGrab(){if(!ED)return;editReason=$("#e-why")?.value??editReason;const v=k=>{const el=$("#e-"+k);return el?(el.type==="checkbox"?el.checked:el.value.trim()):ED[k]};
- ["name","type","sn","made","maker","start","h0h","h0day","doc","grp","parent","follow","note","copy"].forEach(k=>ED[k]=v(k)??"");ED.agg=v("agg");ED.hours=v("hours");if(ED.agg)ED.parent="";
+ ["name","type","sn","made","maker","start","h0h","h0day","doc","grp","parent","note","copy"].forEach(k=>ED[k]=v(k)??"");ED.agg=v("agg");ED.hours=v("hours");if(ED.agg)ED.parent="";
  ED.limits=ED.limits.map((l,i)=>({t:$("#l-t-"+i)?.value.trim()??l.t,v:$("#l-v-"+i)?.value.trim()??l.v,src:$("#l-s-"+i)?.value.trim()??l.src}));
  ED.params=ED.params.map((p,i)=>[$("#p-k-"+i)?.value.trim()??p[0],$("#p-v-"+i)?.value.trim()??p[1]]);}
+const hoursSourceNames={manual:"Мастер вводит вручную",aggregate:"Как у агрегата",pvo:"Как у группы ПВО"};
+const sourceLabel=u=>uname(u)+(u.sn?" · зав. № "+u.sn:"");
+function sourceReaches(source,id){
+ const seen=new Set();
+ while(source&&!seen.has(source.id)){
+  if(source.id===id)return true;
+  seen.add(source.id);
+  source=hoursSource(source)==="unit"?fol(source):null;
+ }
+ return !!source;
+}
+function vHoursSource(e){
+ const mode=hoursSource(e),selected=mode==="unit"?"unit:"+e.follow:mode;
+ const canStore=HSCOL||SANDBOX();
+ const options=[
+  ["manual",hoursSourceNames.manual,true],
+  ["aggregate",hoursSourceNames.aggregate,!!hoursAggregate(e)],
+  ["pvo",hoursSourceNames.pvo,isPvo(e)]
+ ].filter(([key,,available])=>available||key===mode).map(([key,label,available])=>{
+  const blocked=!available||!canStore&&key!==legacyHoursSource(e)&&key!==selected;
+  return opt(key,label+(!available?" (источник недоступен)":""),selected).replace("<option",blocked?"<option disabled":"<option");
+ });
+ const units=FOLCOL||SANDBOX()?alive().filter(u=>!u.agg&&trackedSource(u)&&u.id!==e.id&&!sourceReaches(u,e.id)):[];
+ const linked=units.map(u=>opt("unit:"+u.id,sourceLabel(u),selected));
+ if(mode==="unit"&&!units.some(u=>u.id===e.follow)){
+  const source=U(e.follow);
+  linked.unshift(opt(selected,(source?sourceLabel(source):"Прежняя единица")+" (источник недоступен)",selected).replace("<option","<option disabled"));
+ }
+ return `<label class="fl">Откуда брать часы за сутки<select class="f" id="e-follow">${options.join("")}${linked.length?`<optgroup label="Как у другой единицы">${linked.join("")}</optgroup>`:""}</select></label>
+ <p class="note">Источник заполняет поле «За сутки». Мастер может указать фактические часы или показание счётчика.</p>
+ ${canStore?"":'<p class="note">Для выбора всех режимов требуется обновление базы.</p>'}`;
+}
 function vUnitEdit(){
  const e=ED,isNew=!e.id;const aggs=S.units.filter(u=>u.agg&&!u.off&&u.id!==e.id);const recs=e.id?unitDeps(e.id):0;
  const f=(k,t,ph,type)=>`<label class="fl">${t}<input class="f" autocomplete="off" id="e-${k}" ${type?`type="${type}"`:""} value="${esc(e[k])}" placeholder="${esc(ph||"")}"></label>`;
@@ -1916,7 +1962,7 @@ function vUnitEdit(){
 
  <div class="sec">Учёт наработки</div>
  <label class="chk"><input type="checkbox" id="e-hours" ${e.hours?"checked":""}> Включить в суточную сводку бригады</label>
- ${e.hours&&!e.agg?`<label class="fl">Откуда брать часы за сутки<select class="f" id="e-follow">${opt("",isPvo(e)?"Общее время ПВО":e.parent?"Как у агрегата":"Мастер вводит вручную",e.follow)}${opt("zero","Начинать с 0 ч",e.follow)}${alive().filter(x=>x.id!==e.id&&(x.id===e.follow||x.hours&&!x.agg&&!x.follow&&/двигател|ДВС|ДЭС|дизел/i.test(x.name+" "+(x.type||"")))).map(x=>opt(x.id,uname(x)+(x.sn?" № "+x.sn:""),e.follow)).join("")}</select></label>`:""}
+ ${e.hours&&!e.agg?vHoursSource(e):""}
  ${current==null?"":`<p>Счётчик на ${fmt(lastDay)} · <b>${fmtN(current)} м/ч</b></p>`}
  ${H0COL?`<div class="grid2">${f("h0h","Исходное показание, м/ч")}${f("h0day","Дата исходного показания","","date")}</div><p class="note">От этого показания считаются последующие моточасы.${e.h0src?" Источник: "+esc(e.h0src):""}</p>`:""}
  ${isNew?`<label class="fl">Скопировать нормы и допуски с<select class="f" id="e-copy">${opt("","— не копировать",e.copy)}${alive().filter(u=>u.norms.length).map(u=>opt(u.id,uname(u)+(u.sn?" № "+u.sn:""),e.copy)).join("")}</select></label>`:""}
@@ -2017,7 +2063,7 @@ function closeSheet(keepHist){markParkUnit(null);const popIt=!keepHist&&SHEET_OP
 function shrink(file){return new Promise((res,rej)=>{const img=new Image(),url=URL.createObjectURL(file);img.onload=()=>{const k=Math.min(1,640/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);res(c.toDataURL("image/jpeg",.6))};img.onerror=rej;img.src=url})}
 const draft=u=>{const d=svDraft(SD());return d[u]??={}};
 let photoBuf=[];
-const UFIELDS={name:"наименование",type:"тип",sn:"зав. №",made:"выпуск",maker:"изготовитель",start:"ввод",h0h:"наработка на начало учёта",h0day:"дата наработки на начало",doc:"документ",grp:"группа",parent:"привязка",follow:"часы — как",agg:"агрегат",hours:"наработка",note:"примечание"};
+const UFIELDS={name:"наименование",type:"тип",sn:"зав. №",made:"выпуск",maker:"изготовитель",start:"ввод",h0h:"наработка на начало учёта",h0day:"дата наработки на начало",doc:"документ",grp:"группа",parent:"привязка",hoursSource:"режим учёта часов",follow:"единица-источник часов",agg:"агрегат",hours:"наработка",note:"примечание"};
 
 document.addEventListener("click",async e=>{
  if(e.target.id==="scrim"){if(askClose())closeSheet();return}
@@ -2187,6 +2233,7 @@ document.addEventListener("click",async e=>{
   case"addpar":edGrab();ED.params.push(["",""]);refreshSheet();break;
   case"delpar":edGrab();ED.params.splice(+b.dataset.i,1);refreshSheet();break;
   case"usave":{edGrab();const why=$("#e-why").value.trim();if(!ED.name){toast("Нужно наименование");break}
+   if(ED.hours&&!ED.agg&&ED.hoursSource==="pvo"&&!isPvo(ED)&&ED.grp!==U(ED.id)?.grp){toast("Для этой группы выберите другой источник часов");break}
    ED.limits=ED.limits.filter(l=>l.t||l.v);ED.params=ED.params.filter(p=>p[0]||p[1]);
    if(!ED.h0h&&ED.h0day||ED.h0h!==""&&(!/^\d{1,6}$/.test(ED.h0h)||!ED.h0day)){toast("Наработка на начало учёта — целое число м/ч и дата");break}
    {const md=madeDate(ED.made);if(ED.start&&md&&ED.start<md&&!confirm("Ввод в эксплуатацию ("+fmt(ED.start)+") раньше выпуска ("+ED.made+"). Так и есть? Сроки от ввода сразу станут просроченными."))break}
@@ -2228,7 +2275,17 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.dataset.pf==="oil"&&PF){PF.oil=t.checked;pfPaint();return}
  if(t.dataset.pf&&PF&&t.tagName==="SELECT"){PF[t.dataset.pf]=t.value;if(t.dataset.pf==="u"){PF.op="";PF.h="";PF.oil=false}refreshSheet();return}
  if(t.id==="n-cnt"&&NE){nGrab();refreshSheet();return}
- if(t.id==="e-grp"&&ED&&$("#e-follow")){$("#e-follow").options[0].text=isPvo({grp:t.value})?"Общее время ПВО":ED.parent?"Как у агрегата":"Мастер вводит вручную"}
+ if(t.id==="e-follow"&&ED){
+  const value=t.value,isUnit=value.startsWith("unit:");
+  ED.follow=isUnit?value.slice(5):"";
+  ED.hoursSource=isUnit||!(HSCOL||SANDBOX())?"":value;
+  return;
+ }
+ if(t.id==="e-grp"&&ED){
+  edGrab();
+  const field=$("#e-follow");if(field){const wrap=document.createElement("div");wrap.innerHTML=vHoursSource(ED);field.replaceWith(wrap.querySelector("select"));}
+  return;
+ }
  if(["e-agg","e-parent","e-hours"].includes(t.id)&&ED){edGrab();refreshSheet();return}
  if((t.id==="r-now"||t.id==="r-zip")&&RF){rfGrab();refreshSheet();return}
  if(t.id==="c-photo"&&t.files[0]){try{photoBuf.push(await shrink(t.files[0]));$("#c-thumbs").innerHTML=photoBuf.map(p=>`<img src="${p}" alt="">`).join("")}catch(err){toast("Не удалось прочитать фото")}}});
@@ -2298,10 +2355,14 @@ function svEntry(u,D,seen=new Set()){
  if(m==null&&b.h!=null&&h!=null&&!error)m=b.h+h;
  return{base:b.h,h,m,error,missing:b.missing,last:b.last,explicit:d.m!==undefined&&d.m!=='',point,raw:d.m};
 }
-function svSource(u,D,seen=new Set(),saved=false){if(u.agg)return null;if(u.follow==='zero'||idleU(u)&&D===TODAY)return 0;
- const f=fol(u);if(f)return saved?svSaved(f.id,D):svEntry(f,D,new Set(seen)).h;
- if(isPvo(u)){const d=svDraft(D)[PVO_K];return saved?pvoSaved(D):d?.h!==undefined?(d.h==null||d.h===''?null:svNum(d.h)):pvoSaved(D)}
- const a=u.parent&&U(u.parent);return a?.agg&&!a.off?saved?svSaved(a.id,D):svEntry(a,D,new Set(seen)).h:null}
+function svSource(u,D,seen=new Set(),saved=false){
+ if(u.agg)return null;
+ if(idleU(u)&&D===TODAY)return 0;
+ const mode=hoursSource(u);
+ if(mode==="pvo"){const d=svDraft(D)[PVO_K];return saved?pvoSaved(D):d?.h!==undefined?(d.h==null||d.h===''?null:svNum(d.h)):pvoSaved(D)}
+ const source=mode==="aggregate"?hoursAggregate(u):mode==="unit"?fol(u):null;
+ return source?saved?svSaved(source.id,D):svEntry(source,D,new Set(seen)).h:null;
+}
 function svPending(D){const ids=new Set(S.units.map(u=>u.id));return pendOps().some(o=>ids.has(o.row.unit_id)&&((o.t==='hours'&&o.row.day===D)||(o.t==='book'&&o.row.date===D)||(o.t==='log'&&String(o.row.what||'').includes(fmt(D)))))}
 function svMissing(D){return brig().filter(u=>u.hours&&svSaved(u.id,D)==null&&!svPoint(u,D))}
 function svHasSaved(D){return brig().some(u=>svSaved(u.id,D)!=null||svPoint(u,D))}
@@ -2331,7 +2392,7 @@ function svView(){const a=AGG(),D=SD(),ro=!(ME&&ME.can.work);if(!a&&!brig().some
  let h=`<div class="svhead"><button class="ic" data-act="day" data-d="-1" aria-label="Предыдущие сутки">${ic('chevron-left')}</button><input class="f sv-day" type="date" id="sv-day" value="${D}" max="${TODAY}" aria-label="Дата сводки"><button class="ic" data-act="day" data-d="1" ${D>=TODAY?'disabled':''} aria-label="Следующие сутки">${ic('chevron-right')}</button>${D<TODAY?`${S.role==="gd"?"":'<span class="st att">прошлые сутки</span>'}<button class="lnk" data-act="day" data-d="0">К сегодня</button>`:''}<span class="grow"></span>${a?svWell():''}</div>`;
  h+=svHot();h+=`<div class="sv-new"><div class="sv-new-row sv-new-head">${svDateHead()}</div>`+(a?svUnitRow(a,{agg:true,savedOnly}):'');
  const R=svRows(D);for(const r of R){if(r.t==='sec')h+=`<button class="sv-section" data-act="sec" data-k="sv:${esc(r.k)}" aria-expanded="${r.open}">${ic(r.open?'chevron-down':'chevron-right')}<b>${esc(r.n)}</b><span class="mt">${esc(r.summ)}</span></button>`;
- else if(r.t==='grp'){h+=`<div class="sv-group"><button class="sv-group-title" data-act="sec" data-k="sv:${r.k}" aria-expanded="${r.open}">${ic(r.open?'chevron-down':'chevron-right')}<b>${esc(r.n)}</b><span class="mt">${r.us.length} поз.</span></button>${r.total&&!ro?`<label class="sv-pvo">Общее время ПВО за сутки<input class="hin" data-u="${PVO_K}" inputmode="numeric" value="${svDraft(D)[PVO_K]?.h??pvoSaved(D)??''}" placeholder="—" aria-label="Общее время ПВО за сутки"></label>`:!ro&&a&&r.us.some(u=>u.parent===a.id)?`<button class="lnk" data-act="auxagg">Все как агрегат</button>`:''}</div>`}
+ else if(r.t==='grp'){h+=`<div class="sv-group"><button class="sv-group-title" data-act="sec" data-k="sv:${r.k}" aria-expanded="${r.open}">${ic(r.open?'chevron-down':'chevron-right')}<b>${esc(r.n)}</b><span class="mt">${r.us.length} поз.</span></button>${r.total&&!ro?`<label class="sv-pvo">Общее время ПВО за сутки<input class="hin" data-u="${PVO_K}" inputmode="numeric" value="${svDraft(D)[PVO_K]?.h??pvoSaved(D)??''}" placeholder="—" aria-label="Общее время ПВО за сутки"></label>`:!ro&&a&&r.us.some(u=>hoursSource(u)==="aggregate"&&hoursAggregate(u)===a)?`<button class="lnk" data-act="auxagg">Все как агрегат</button>`:''}</div>`}
  else h+=svUnitRow(r.u,{deep:r.deep,ctx:r.ctx,savedOnly})}h+='</div>';
  h+=svEO(D);
  if(ro)return h;
@@ -2340,18 +2401,18 @@ function svInput(t){if(!(ME&&ME.can.work))return;const D=SD(),d=draft(t.dataset.
  if(t.dataset.u===PVO_K){d.h=raw===''?null:raw}
  else{const u=U(t.dataset.u);if(!u)return;if(meter){d.m=raw;const base=svBase(u,D).h;d.h=base!=null&&svNum(raw)!=null?String(+raw-base):null}
  else{delete d.m;d.h=raw===''?null:raw}
- if(isPvo(u)&&!fol(u)&&pvoVal(D)==null){const x=svEntry(u,D);if(x.h!=null&&!x.error)draft(PVO_K).h=x.h}}
+ if(hoursSource(u)==="pvo"&&pvoVal(D)==null){const x=svEntry(u,D);if(x.h!=null&&!x.error)draft(PVO_K).h=x.h}}
  save();svUpdateFields(t);svPaintFooter()}
 function svUpdateFields(active){const D=SD(),savedOnly=!svDirty(D)&&svHasSaved(D);for(const u of brig().filter(u=>u.hours)){const row=document.querySelector('[data-sv-row="'+u.id+'"]');if(!row)continue;const d=svDraft(D)[u.id]||{},x=svShownEntry(u,D,savedOnly);for(const[k,v]of [['h-',d.h!=null?d.h:x.h??''],['sc-',d.m??x.m??'']]){const el=document.getElementById(k+u.id);if(el){if(el!==active)el.value=v;el.classList.toggle('bad',!!x.error);el.classList.toggle('draft',svRowDirty(u.id,D));el.setAttribute('aria-invalid',String(!!x.error))}}
  row.classList.toggle('invalid',!!x.error);let msg=row.querySelector('.sv-row-message');const text=svRowMessage(x,false,savedOnly);if(!msg&&text){msg=document.createElement('span');row.append(msg)}if(msg){msg.className='sv-row-message'+(x.error?' error':'');msg.textContent=text;msg.hidden=!text}}
  const pv=document.querySelector('[data-u="'+PVO_K+'"]');if(pv&&pv!==active)pv.value=svDraft(D)[PVO_K]?.h??pvoSaved(D)??''}
-function svResetAux(){for(const u of brig().filter(x=>x.parent&&x.parent===AGG()?.id&&x.hours&&!x.agg&&!asAgg(x)&&!isPvo(x))){const d=draft(u.id);d.h=null;delete d.m}save();render();toast('Проверьте значения и нажмите «Загрузить данные»')}
+function svResetAux(){for(const u of brig().filter(x=>x.hours&&!x.agg&&!asAgg(x)&&!isPvo(x)&&hoursSource(x)==="aggregate"&&hoursAggregate(x)===AGG())){const d=draft(u.id);d.h=null;delete d.m}save();render();toast('Проверьте значения и нажмите «Загрузить данные»')}
 function svError(u,text){toast(text);S.sec['sv:agg']=true;S.sec['sv:aux']=true;S.sec['sv:independent']=true;S.sec['sv:pvo']=true;if(u?.grp)S.sec['sv:'+u.grp]=true;render();setTimeout(()=>{const el=document.getElementById('sc-'+u?.id)||document.getElementById('h-'+u?.id);if(el){el.focus();el.scrollIntoView({block:'center'})}},0)}
 function svSubmit(allowPartial=false){if(!(ME&&ME.can.work))return;const D=SD();if(!svDirty(D)){if(svPending(D)){flush();toast('Повторяю отправку')}else{const missing=svMissing(D);if(missing.length)svError(missing[0],'Не все позиции заполнены. Введите наработку или счётчик');else toast('Нет новых данных для загрузки')}return}
  const hu=brig().filter(u=>u.hours),entries=hu.map(u=>({u,x:svEntry(u,D),d:svDraft(D)[u.id]||{}}));
  const missing=entries.find(({u,x})=>u.agg&&x.h==null&&x.m==null);if(missing){svError(missing.u,'Введите счётчик или часы агрегата за сутки');return}
  const err=entries.find(({x})=>x.error);if(err){svError(err.u,err.x.error);return}
- const pvo=entries.filter(({u})=>isPvo(u));if(pvo.some(({x})=>x.h==null&&x.m==null)){svError(pvo.find(({x})=>x.h==null&&x.m==null).u,'Заполните наработку ПВО: общее время за сутки или показания оборудования');return}
+ const pvo=entries.filter(({u})=>hoursSource(u)==="pvo");if(pvo.some(({x})=>x.h==null&&x.m==null)){svError(pvo.find(({x})=>x.h==null&&x.m==null).u,'Заполните наработку ПВО: общее время за сутки или показания оборудования');return}
  // Проверяем все строки ДО записи: нельзя частично загрузить ведомость при ошибке.
  for(const {u,x,d}of entries){if((x.explicit||x.point&&d.h!==undefined)&&x.m!=null){const why='Показание из сводки за '+fmt(D),e=meterCheck(u.id,D,String(x.m),why);if(e){svError(u,e);return}}
  const next=meterRecords(u.id).filter(e=>e.date>D).sort((a,b)=>a.date.localeCompare(b.date))[0];if(next&&x.m!=null&&x.m>next.hours_at){svError(u,'Показание больше следующей ведомости от '+fmt(next.date));return}}
